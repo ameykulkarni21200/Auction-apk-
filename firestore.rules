@@ -1,0 +1,234 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Domain Validation Helpers ---
+    function isValidUserProfile(d) {
+      return d.userId == request.auth.uid &&
+             d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 60 &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidMembership(d, auctionId) {
+      return d.userId == request.auth.uid &&
+             d.roomCode == auctionId &&
+             d.title is string && d.title.size() >= 1 && d.title.size() <= 80 &&
+             d.role in ['AUCTIONEER', 'BIDDER'] &&
+             d.auctioneerName is string && d.auctioneerName.size() >= 1 && d.auctioneerName.size() <= 60 &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function maxAllowedBidForBidder(amountLeft, playersOwned, minPlayersPerTeam) {
+      return amountLeft - (minPlayersPerTeam > (playersOwned + 1) ? (minPlayersPerTeam - (playersOwned + 1)) : 0);
+    }
+
+    function isValidAuctionCore(d) {
+      return isValidRoomCode(d.roomCode) &&
+             d.title is string && d.title.size() >= 1 && d.title.size() <= 80 &&
+             d.auctioneerId is string && d.auctioneerId.size() >= 1 && d.auctioneerId.size() <= 128 &&
+             d.auctioneerName is string && d.auctioneerName.size() >= 1 && d.auctioneerName.size() <= 60 &&
+             d.startingPurse == 50 &&
+             d.basePrice == 1 &&
+             d.minPlayersPerTeam is int && d.minPlayersPerTeam >= 1 && d.minPlayersPerTeam <= 25 &&
+             d.status in ['SETUP', 'LIVE', 'COMPLETED'] &&
+             d.activePlayerId is string && d.activePlayerId.size() <= 128 &&
+             d.activePlayerName is string && d.activePlayerName.size() <= 80 &&
+             d.activePlayerRole is string && d.activePlayerRole.size() <= 40 &&
+             d.currentBid is int && d.currentBid >= 0 && d.currentBid <= 50 &&
+             d.highestBidderId is string && d.highestBidderId.size() <= 128 &&
+             d.highestBidderName is string && d.highestBidderName.size() <= 60 &&
+             d.highestBidderUserId is string && d.highestBidderUserId.size() <= 128 &&
+             d.bidCount is int && d.bidCount >= 0 && d.bidCount <= 100000 &&
+             d.memberUids is list && d.memberUids.size() <= 40 &&
+             d.bidders is map && d.bidders.size() <= 40 &&
+             d.players is map && d.players.size() <= 150 &&
+             d.recentBids is list && d.recentBids.size() <= 30 &&
+             d.lastEventText is string && d.lastEventText.size() <= 160 &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidNewFriendBidder(b) {
+      return b is map &&
+             b.keys().hasAll(['bidderId', 'name', 'ownerUserId', 'manualEntry', 'amountLeft', 'amountSpent', 'playersOwned', 'avatarColorIndex']) &&
+             b.keys().hasOnly(['bidderId', 'name', 'ownerUserId', 'manualEntry', 'amountLeft', 'amountSpent', 'playersOwned', 'avatarColorIndex']) &&
+             b.bidderId == request.auth.uid &&
+             b.name is string && b.name.size() >= 1 && b.name.size() <= 60 &&
+             b.ownerUserId == request.auth.uid &&
+             b.manualEntry == false &&
+             b.amountLeft == 50 &&
+             b.amountSpent == 0 &&
+             b.playersOwned == 0 &&
+             b.avatarColorIndex is int && b.avatarColorIndex >= 0 && b.avatarColorIndex <= 7;
+    }
+
+    function canAuctioneerUpdate(d, prev, changed) {
+      return prev.auctioneerId == request.auth.uid &&
+             (prev.status == 'SETUP' || d.minPlayersPerTeam == prev.minPlayersPerTeam) &&
+             changed.hasOnly([
+               'title', 'minPlayersPerTeam', 'status',
+               'activePlayerId', 'activePlayerName', 'activePlayerRole',
+               'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+               'bidCount', 'bidders', 'players', 'recentBids',
+               'lastEventText', 'updatedAt'
+             ]);
+    }
+
+    function canFriendJoin(d, prev, changed) {
+      return changed.hasOnly(['memberUids', 'bidders', 'lastEventText', 'updatedAt']) &&
+             prev.status != 'COMPLETED' &&
+             !(request.auth.uid in prev.memberUids) &&
+             request.auth.uid in d.memberUids &&
+             d.memberUids.hasAll(prev.memberUids) &&
+             d.memberUids.size() == prev.memberUids.size() + 1 &&
+             !(request.auth.uid in prev.bidders) &&
+             request.auth.uid in d.bidders &&
+             d.bidders.diff(prev.bidders).addedKeys().hasOnly([request.auth.uid]) &&
+             d.bidders.diff(prev.bidders).removedKeys().size() == 0 &&
+             d.bidders.diff(prev.bidders).changedKeys().size() == 0 &&
+             isValidNewFriendBidder(d.bidders[request.auth.uid]);
+    }
+
+    function canFriendBid(d, prev, changed) {
+      return changed.hasOnly([
+               'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+               'bidCount', 'recentBids', 'lastEventText', 'updatedAt'
+             ]) &&
+             prev.status == 'LIVE' &&
+             prev.activePlayerId != '' &&
+             prev.highestBidderId != request.auth.uid &&
+             request.auth.uid in prev.memberUids &&
+             request.auth.uid in prev.bidders &&
+             d.highestBidderId == request.auth.uid &&
+             d.highestBidderUserId == request.auth.uid &&
+             d.highestBidderName == prev.bidders[request.auth.uid].name &&
+             d.currentBid > prev.currentBid &&
+             d.currentBid >= 1 &&
+             d.currentBid <= maxAllowedBidForBidder(
+               prev.bidders[request.auth.uid].amountLeft,
+               prev.bidders[request.auth.uid].playersOwned,
+               prev.minPlayersPerTeam
+             ) &&
+             d.bidCount == prev.bidCount + 1;
+    }
+
+    // --- User Profile & Scoped Memberships ---
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       request.resource.data.keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       request.resource.data.keys().hasOnly(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /memberships/{auctionId} {
+        allow get: if isSignedIn() && request.auth.uid == userId && isValidRoomCode(auctionId);
+        allow list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidRoomCode(auctionId) &&
+                         request.resource.data.keys().hasAll(['userId', 'roomCode', 'title', 'role', 'auctioneerName', 'createdAt', 'updatedAt']) &&
+                         request.resource.data.keys().hasOnly(['userId', 'roomCode', 'title', 'role', 'auctioneerName', 'createdAt', 'updatedAt']) &&
+                         isValidMembership(request.resource.data, auctionId);
+
+        allow update: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidRoomCode(auctionId) &&
+                         isValidMembership(request.resource.data, auctionId) &&
+                         request.resource.data.userId == resource.data.userId &&
+                         request.resource.data.roomCode == resource.data.roomCode &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'role', 'auctioneerName', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidRoomCode(auctionId);
+      }
+    }
+
+    // --- Shared Live Auction Rooms ---
+    match /auctions/{auctionId} {
+      allow get: if isSignedIn() && isValidRoomCode(auctionId);
+
+      allow list: if isSignedIn() &&
+                     (resource.data.auctioneerId == request.auth.uid ||
+                      request.auth.uid in resource.data.memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(auctionId) &&
+                       request.resource.data.roomCode == auctionId &&
+                       request.resource.data.auctioneerId == request.auth.uid &&
+                       request.resource.data.status == 'SETUP' &&
+                       request.resource.data.activePlayerId == '' &&
+                       request.resource.data.currentBid == 0 &&
+                       request.resource.data.highestBidderId == '' &&
+                       request.resource.data.bidCount == 0 &&
+                       request.auth.uid in request.resource.data.memberUids &&
+                       request.resource.data.memberUids.size() == 1 &&
+                       isValidTimestamp(request.resource.data.createdAt) &&
+                       request.resource.data.keys().hasAll([
+                         'roomCode', 'title', 'auctioneerId', 'auctioneerName',
+                         'startingPurse', 'basePrice', 'minPlayersPerTeam', 'status',
+                         'activePlayerId', 'activePlayerName', 'activePlayerRole',
+                         'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+                         'bidCount', 'memberUids', 'bidders', 'players', 'recentBids',
+                         'lastEventText', 'createdAt', 'updatedAt'
+                       ]) &&
+                       request.resource.data.keys().hasOnly([
+                         'roomCode', 'title', 'auctioneerId', 'auctioneerName',
+                         'startingPurse', 'basePrice', 'minPlayersPerTeam', 'status',
+                         'activePlayerId', 'activePlayerName', 'activePlayerRole',
+                         'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+                         'bidCount', 'memberUids', 'bidders', 'players', 'recentBids',
+                         'lastEventText', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAuctionCore(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(auctionId) &&
+                       isValidAuctionCore(request.resource.data) &&
+                       request.resource.data.roomCode == resource.data.roomCode &&
+                       request.resource.data.auctioneerId == resource.data.auctioneerId &&
+                       request.resource.data.startingPurse == resource.data.startingPurse &&
+                       request.resource.data.basePrice == resource.data.basePrice &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       (
+                         canAuctioneerUpdate(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||
+                         canFriendJoin(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||
+                         canFriendBid(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys())
+                       );
+
+      allow delete: if isSignedIn() && isValidRoomCode(auctionId) && resource.data.auctioneerId == request.auth.uid;
+    }
+  }
+}

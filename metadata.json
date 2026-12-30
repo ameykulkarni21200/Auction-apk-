@@ -1,0 +1,6 @@
+{
+  "name": "BidArena",
+  "description": "Live multiplayer player auction app with an auctioneer, 50 Rs starting purses, 1 Rs base prices, and automatic minimum-squad max-bid enforcement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

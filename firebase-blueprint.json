@@ -1,0 +1,210 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user display profile scoped strictly to the owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in auctions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "AuctionMembership": {
+      "title": "AuctionMembership",
+      "description": "User-scoped index entry for quickly listing auctions the user created or joined.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the member."
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric auction room code (matches document ID)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Auction title."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["AUCTIONEER", "BIDDER"],
+          "description": "Role of this user in the auction."
+        },
+        "auctioneerName": {
+          "type": "string",
+          "description": "Display name of the auctioneer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "roomCode", "title", "role", "auctioneerName", "createdAt", "updatedAt"]
+    },
+    "AuctionRoom": {
+      "title": "AuctionRoom",
+      "description": "Complete live multiplayer auction room state including players, bidders, purses, and active bid ticker.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric room code matching document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable auction title."
+        },
+        "auctioneerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the single auctioneer."
+        },
+        "auctioneerName": {
+          "type": "string",
+          "description": "Display name of the auctioneer."
+        },
+        "startingPurse": {
+          "type": "integer",
+          "description": "Fixed starting purse for every bidder (50 Rs)."
+        },
+        "basePrice": {
+          "type": "integer",
+          "description": "Fixed base price for every player (1 Rs)."
+        },
+        "minPlayersPerTeam": {
+          "type": "integer",
+          "description": "Minimum squad size decided by the auctioneer before starting the auction."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["SETUP", "LIVE", "COMPLETED"],
+          "description": "Current auction lifecycle phase."
+        },
+        "activePlayerId": {
+          "type": "string",
+          "description": "ID of player currently on the block, or empty string."
+        },
+        "activePlayerName": {
+          "type": "string",
+          "description": "Display name of player currently on the block."
+        },
+        "activePlayerRole": {
+          "type": "string",
+          "description": "Position/category label of player currently on the block."
+        },
+        "currentBid": {
+          "type": "integer",
+          "description": "Highest active bid in Rs for the current player."
+        },
+        "highestBidderId": {
+          "type": "string",
+          "description": "Bidder entry key leading the current lot, or empty string."
+        },
+        "highestBidderName": {
+          "type": "string",
+          "description": "Display name of the leading bidder."
+        },
+        "highestBidderUserId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the leading bidder (or empty string for manual bidder)."
+        },
+        "bidCount": {
+          "type": "integer",
+          "description": "Total number of bids placed on the active player."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (max 40) of Firebase Auth UIDs participating in the auction."
+        },
+        "bidders": {
+          "type": "object",
+          "description": "Map (max 40 entries) of bidderId to bidder purse and squad state."
+        },
+        "players": {
+          "type": "object",
+          "description": "Map (max 150 entries) of playerId to player details and sold/unsold status."
+        },
+        "recentBids": {
+          "type": "array",
+          "description": "Bounded list (max 30 entries) of latest bids for the active player ticker."
+        },
+        "lastEventText": {
+          "type": "string",
+          "description": "Short broadcast ticker summary of the most recent auction event."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "roomCode",
+        "title",
+        "auctioneerId",
+        "auctioneerName",
+        "startingPurse",
+        "basePrice",
+        "minPlayersPerTeam",
+        "status",
+        "activePlayerId",
+        "activePlayerName",
+        "activePlayerRole",
+        "currentBid",
+        "highestBidderId",
+        "highestBidderName",
+        "highestBidderUserId",
+        "bidCount",
+        "memberUids",
+        "bidders",
+        "players",
+        "recentBids",
+        "lastEventText",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document per authenticated user."
+    },
+    "/users/{userId}/memberships/{auctionId}": {
+      "schema": { "$ref": "#/entities/AuctionMembership" },
+      "description": "List of auctions the user created or joined."
+    },
+    "/auctions/{auctionId}": {
+      "schema": { "$ref": "#/entities/AuctionRoom" },
+      "description": "Shared live auction room keyed by 6-char uppercase room code."
+    }
+  }
+}

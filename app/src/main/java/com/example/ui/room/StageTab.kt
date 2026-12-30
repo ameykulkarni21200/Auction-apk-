@@ -1,0 +1,1232 @@
+package com.example.ui.room
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.AuctionMath
+import com.example.data.AuctionRoom
+import com.example.data.AuctionStatus
+import com.example.data.BidderEntry
+import com.example.ui.components.BidderAvatar
+import com.example.ui.components.MaxBidBreakdownCard
+import com.example.ui.components.PurseBar
+import com.example.ui.components.StatusBadge
+import com.example.ui.theme.Coral400
+import com.example.ui.theme.Coral500
+import com.example.ui.theme.DisplayFont
+import com.example.ui.theme.Emerald400
+import com.example.ui.theme.Emerald500
+import com.example.ui.theme.Gold400
+import com.example.ui.theme.Gold500
+import com.example.ui.theme.MonoFont
+import com.example.ui.theme.StadiumNavy700
+import com.example.ui.theme.StadiumNavy800
+import com.example.ui.theme.StadiumNavy850
+import com.example.ui.theme.StadiumNavy900
+import com.example.ui.theme.StadiumNavy950
+
+@Composable
+fun StageTab(
+    room: AuctionRoom,
+    currentUserId: String,
+    isBusy: Boolean,
+    onUpdateMinPlayers: (Int) -> Unit,
+    onOpenAddPlayers: () -> Unit,
+    onOpenAddBidder: () -> Unit,
+    onShareCode: () -> Unit,
+    onBringNextPlayer: (String?) -> Unit,
+    onPlaceMyBid: (Long) -> Unit,
+    onPlacePaddleBid: (String, Long) -> Unit,
+    onSellPlayer: () -> Unit,
+    onMarkUnsold: () -> Unit,
+    onUndoBid: () -> Unit,
+    onRequeueUnsold: () -> Unit,
+    onFinishAuction: () -> Unit,
+) {
+    val isHost = room.isAuctioneer(currentUserId)
+    val myBidder = room.bidders[currentUserId]
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        when (room.parsedStatus) {
+            AuctionStatus.SETUP -> {
+                item {
+                    SetupStageCard(
+                        room = room,
+                        isHost = isHost,
+                        isBusy = isBusy,
+                        onUpdateMinPlayers = onUpdateMinPlayers,
+                        onOpenAddPlayers = onOpenAddPlayers,
+                        onOpenAddBidder = onOpenAddBidder,
+                        onShareCode = onShareCode,
+                        onStartAuction = { onBringNextPlayer(null) },
+                    )
+                }
+            }
+
+            AuctionStatus.COMPLETED -> {
+                item {
+                    CompletedStageBanner(room = room)
+                }
+                items(room.sortedBidders, key = { it.bidderId }) { bidder ->
+                    val squad = room.playersOwnedBy(bidder.bidderId)
+                    CompletedTeamRow(
+                        bidder = bidder,
+                        minPlayers = room.minPlayersPerTeam.toInt(),
+                        squadNames = squad.map { "${it.name} (₹${it.soldPrice})" },
+                    )
+                }
+            }
+
+            AuctionStatus.LIVE -> {
+                if (room.activePlayerId.isNotBlank()) {
+                    // Live Spotlight Card
+                    item {
+                        LiveSpotlightCard(room = room)
+                    }
+
+                    if (isHost) {
+                        // Auctioneer Gavel Controls + Manual/Proxy Paddle Grid
+                        item {
+                            AuctioneerGavelCard(
+                                room = room,
+                                isBusy = isBusy,
+                                onPlacePaddleBid = onPlacePaddleBid,
+                                onSellPlayer = onSellPlayer,
+                                onMarkUnsold = onMarkUnsold,
+                                onUndoBid = onUndoBid,
+                            )
+                        }
+                    } else if (myBidder != null) {
+                        // Bidder Personal Max-Bid Gauge & Bid Controls
+                        item {
+                            BidderActionPanel(
+                                room = room,
+                                bidder = myBidder,
+                                isBusy = isBusy,
+                                onPlaceBid = onPlaceMyBid,
+                            )
+                        }
+                    }
+
+                    // Live bid ticker history for active player
+                    if (room.recentBids.isNotEmpty()) {
+                        item {
+                            RecentBidsCard(room = room)
+                        }
+                    }
+                } else {
+                    // Waiting between players
+                    item {
+                        BetweenPlayersCard(
+                            room = room,
+                            isHost = isHost,
+                            isBusy = isBusy,
+                            onBringNextPlayer = { onBringNextPlayer(null) },
+                            onOpenAddPlayers = onOpenAddPlayers,
+                            onRequeueUnsold = onRequeueUnsold,
+                            onFinishAuction = onFinishAuction,
+                        )
+                    }
+
+                    if (isHost && room.upcomingPlayers.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "UP NEXT IN QUEUE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                letterSpacing = 1.1.sp,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        items(room.upcomingPlayers.take(5), key = { it.playerId }) { player ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = StadiumNavy850,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(enabled = !isBusy) { onBringNextPlayer(player.playerId) },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = player.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "${player.roleLabel}  •  Base ₹${player.basePrice}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    StatusBadge(label = "PUT LIVE", color = Gold500)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupStageCard(
+    room: AuctionRoom,
+    isHost: Boolean,
+    isBusy: Boolean,
+    onUpdateMinPlayers: (Int) -> Unit,
+    onOpenAddPlayers: () -> Unit,
+    onOpenAddBidder: () -> Unit,
+    onShareCode: () -> Unit,
+    onStartAuction: () -> Unit,
+) {
+    val minP = room.minPlayersPerTeam.toInt()
+    val openingMax = AuctionMath.calculateMaxAllowedBid(
+        amountLeft = room.startingPurse,
+        playersOwned = 0,
+        minPlayersPerTeam = minP,
+        basePrice = room.basePrice,
+    )
+    val readyToStart = room.players.isNotEmpty() && room.bidders.isNotEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Hero setup banner
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = StadiumNavy900,
+            border = BorderStroke(1.dp, Gold500.copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box {
+                AsyncImage(
+                    model = R.drawable.img_auction_hero,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                    alpha = 0.25f,
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    StadiumNavy950.copy(alpha = 0.72f),
+                                    StadiumNavy900.copy(alpha = 0.95f),
+                                )
+                            )
+                        ),
+                )
+                Column(modifier = Modifier.padding(20.dp)) {
+                    StatusBadge(label = "PRE-AUCTION LOBBY", color = Gold500)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = room.title.uppercase(),
+                        fontFamily = DisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 32.sp,
+                        lineHeight = 34.sp,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (isHost) {
+                            "Set the minimum squad rule, add players & bidders, then launch the first player live."
+                        } else {
+                            "You're in with a ₹${room.startingPurse} purse! Waiting for ${room.auctioneerName} to start the auction."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Stats strip
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        MiniStatTile("PLAYERS", "${room.players.size}", Gold500, Modifier.weight(1f))
+                        MiniStatTile("BIDDERS", "${room.bidders.size}", Emerald400, Modifier.weight(1f))
+                        MiniStatTile("MIN SQUAD", "$minP", Color(0xFF38BDF8), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Rules & Min Players card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = StadiumNavy850,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "AUCTION RULES (LOCKED ONCE LIVE)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Gold500,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Starting Purse", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹${room.startingPurse} / bidder", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Base Price", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹${room.basePrice} / player", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Opening Max Bid", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹$openingMax", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = Emerald400)
+                }
+
+                if (isHost) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StadiumNavy900,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "Min players / team",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { if (minP > 1) onUpdateMinPlayers(minP - 1) },
+                                    enabled = !isBusy && minP > 1,
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease min players", tint = Gold500)
+                                }
+                                Text(
+                                    text = "$minP",
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = Gold500,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                                IconButton(
+                                    onClick = { if (minP < 25) onUpdateMinPlayers(minP + 1) },
+                                    enabled = !isBusy && minP < 25,
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Increase min players", tint = Gold500)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isHost) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenAddPlayers,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("setup_add_players_button"),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Players")
+                }
+                OutlinedButton(
+                    onClick = onOpenAddBidder,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("setup_add_bidder_button"),
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Bidder")
+                }
+                OutlinedButton(
+                    onClick = onShareCode,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(50.dp),
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share room code", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Button(
+                onClick = onStartAuction,
+                enabled = readyToStart && !isBusy,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Gold500,
+                    contentColor = Color(0xFF1A1200),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .testTag("start_auction_button"),
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (readyToStart) "START AUCTION" else "ADD PLAYERS & BIDDERS FIRST",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSpotlightCard(room: AuctionRoom) {
+    val hasLeader = room.highestBidderId.isNotBlank()
+    val leaderBidder = room.bidders[room.highestBidderId]
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = StadiumNavy900,
+        border = BorderStroke(
+            width = 1.5.dp,
+            color = if (hasLeader) Gold500.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outline,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Gold500.copy(alpha = if (hasLeader) 0.22f else 0.1f),
+                            Color.Transparent,
+                        )
+                    )
+                )
+                .padding(20.dp),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusBadge(label = "● ON THE BLOCK", color = Coral400)
+                    StatusBadge(label = room.activePlayerRole.ifBlank { "PLAYER" }, color = Color(0xFF38BDF8))
+                    StatusBadge(label = "BASE ₹${room.basePrice}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = room.activePlayerName.uppercase(),
+                    fontFamily = DisplayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 38.sp,
+                    lineHeight = 40.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = if (hasLeader) "CURRENT HIGHEST BID" else "OPENING BID",
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 1.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                AnimatedContent(
+                    targetState = if (hasLeader) "₹${room.currentBid}" else "₹${room.basePrice}",
+                    transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.86f)) togetherWith fadeOut() },
+                    label = "live_bid_value",
+                ) { label ->
+                    Text(
+                        text = label,
+                        fontFamily = MonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 56.sp,
+                        color = if (hasLeader) Gold400 else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (hasLeader) {
+                    Surface(
+                        shape = CircleShape,
+                        color = StadiumNavy800,
+                        border = BorderStroke(1.dp, Gold500.copy(alpha = 0.55f)),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 6.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                        ) {
+                            BidderAvatar(
+                                name = room.highestBidderName,
+                                colorIndex = leaderBidder?.avatarColorIndex ?: 0L,
+                                size = 28.dp,
+                                highlighted = true,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = room.highestBidderName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Gold400,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "  •  ${room.bidCount} bid${if (room.bidCount == 1L) "" else "s"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Waiting for the first ₹${room.basePrice} bid...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BidderActionPanel(
+    room: AuctionRoom,
+    bidder: BidderEntry,
+    isBusy: Boolean,
+    onPlaceBid: (Long) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val hasLeader = room.highestBidderId.isNotBlank()
+    val isLeading = room.highestBidderId == bidder.bidderId
+    val breakdown = AuctionMath.getBreakdown(
+        bidder = bidder,
+        minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+        currentBid = room.currentBid,
+        hasHighestBidder = hasLeader,
+        basePrice = room.basePrice,
+    )
+    var customInput by remember(room.activePlayerId, room.currentBid) {
+        mutableStateOf(breakdown.minNextBid.coerceAtMost(breakdown.maxAllowedBid.coerceAtLeast(0L)).toString())
+    }
+
+    val quickAmounts = remember(breakdown.minNextBid, breakdown.maxAllowedBid, hasLeader, room.currentBid) {
+        val base = if (!hasLeader) listOf(1L, 2L, 5L, 10L)
+        else listOf(room.currentBid + 1L, room.currentBid + 2L, room.currentBid + 5L)
+        (base + breakdown.maxAllowedBid)
+            .filter { it >= breakdown.minNextBid && it <= breakdown.maxAllowedBid }
+            .distinct()
+            .sorted()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MaxBidBreakdownCard(breakdown = breakdown, isLeading = isLeading)
+
+        if (!isLeading && breakdown.canAffordNextBid) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = StadiumNavy850,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "QUICK BID PADDLE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 1.sp,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        quickAmounts.forEach { amt ->
+                            val isMax = amt == breakdown.maxAllowedBid
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onPlaceBid(amt)
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isMax) Emerald500 else Gold500,
+                                    contentColor = if (isMax) Color(0xFF022015) else Color(0xFF1A1200),
+                                ),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag(if (isMax) "bid_max_button" else "bid_amount_$amt"),
+                            ) {
+                                Text(
+                                    text = if (isMax) "MAX ₹$amt" else "₹$amt",
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = customInput,
+                            onValueChange = { raw -> customInput = raw.filter { it.isDigit() }.take(3) },
+                            label = { Text("Custom ₹") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val parsedCustom = customInput.toLongOrNull() ?: 0L
+                        val customError = AuctionMath.validateBid(
+                            bidAmount = parsedCustom,
+                            bidder = bidder,
+                            minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+                            currentBid = room.currentBid,
+                            highestBidderId = room.highestBidderId,
+                            basePrice = room.basePrice,
+                        )
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onPlaceBid(parsedCustom)
+                            },
+                            enabled = !isBusy && customError == null,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Gold500,
+                                contentColor = Color(0xFF1A1200),
+                            ),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("custom_bid_button"),
+                        ) {
+                            Text("BID")
+                        }
+                    }
+                }
+            }
+        } else if (!isLeading) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Coral500.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, Coral400.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "You cannot bid higher (max allowed ₹${breakdown.maxAllowedBid} after reserving ₹${breakdown.reservedForMinSquad} for ${breakdown.stillNeededAfterWin} remaining min player${if (breakdown.stillNeededAfterWin == 1) "" else "s"}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Coral400,
+                    modifier = Modifier.padding(14.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuctioneerGavelCard(
+    room: AuctionRoom,
+    isBusy: Boolean,
+    onPlacePaddleBid: (String, Long) -> Unit,
+    onSellPlayer: () -> Unit,
+    onMarkUnsold: () -> Unit,
+    onUndoBid: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    var increment by remember { mutableLongStateOf(1L) }
+    val hasLeader = room.highestBidderId.isNotBlank()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Hammer action bar
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedButton(
+                onClick = onMarkUnsold,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Coral400.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Coral400),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("mark_unsold_button"),
+            ) {
+                Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("UNSOLD")
+            }
+
+            OutlinedButton(
+                onClick = onUndoBid,
+                enabled = !isBusy && room.recentBids.isNotEmpty(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("undo_bid_button"),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo last bid", modifier = Modifier.size(18.dp))
+            }
+
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSellPlayer()
+                },
+                enabled = !isBusy && hasLeader,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Emerald500,
+                    contentColor = Color(0xFF022015),
+                ),
+                modifier = Modifier
+                    .weight(1.25f)
+                    .height(52.dp)
+                    .testTag("hammer_sold_button"),
+            ) {
+                Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("SOLD!", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
+        // Paddle grid for auctioneer-side bids (works for both manually added and joined friends)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = StadiumNavy850,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "TAP PADDLE TO BID",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 1.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1L, 2L, 5L).forEach { step ->
+                            FilterChip(
+                                selected = increment == step,
+                                onClick = { increment = step },
+                                label = { Text("+$step", fontFamily = MonoFont, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Gold500,
+                                    selectedLabelColor = Color(0xFF1A1200),
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    room.sortedBidders.forEach { bidder ->
+                        val isLeader = room.highestBidderId == bidder.bidderId
+                        val breakdown = AuctionMath.getBreakdown(
+                            bidder = bidder,
+                            minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+                            currentBid = room.currentBid,
+                            hasHighestBidder = hasLeader,
+                            basePrice = room.basePrice,
+                        )
+                        val proposedBid = if (!hasLeader) room.basePrice else room.currentBid + increment
+                        val canTap = !isLeader && !isBusy && proposedBid <= breakdown.maxAllowedBid
+
+                        val bgColor by animateColorAsState(
+                            targetValue = if (isLeader) Gold500.copy(alpha = 0.16f) else StadiumNavy900,
+                            animationSpec = spring(),
+                            label = "paddle_bg",
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bgColor,
+                            border = BorderStroke(
+                                width = if (isLeader) 1.5.dp else 1.dp,
+                                color = if (isLeader) Gold500 else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = canTap) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onPlacePaddleBid(bidder.bidderId, proposedBid)
+                                },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                BidderAvatar(
+                                    name = bidder.name,
+                                    colorIndex = bidder.avatarColorIndex,
+                                    size = 38.dp,
+                                    highlighted = isLeader,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = bidder.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (canTap || isLeader) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (bidder.manualEntry) {
+                                            StatusBadge(label = "HOST", color = Color(0xFF38BDF8))
+                                        }
+                                    }
+                                    Text(
+                                        text = "Left ₹${bidder.amountLeft} • Squad ${bidder.playersOwned}/${room.minPlayersPerTeam} • Max ₹${breakdown.maxAllowedBid}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 11.sp,
+                                        color = if (breakdown.canAffordNextBid || isLeader) MaterialTheme.colorScheme.onSurfaceVariant else Coral400,
+                                    )
+                                }
+
+                                when {
+                                    isLeader -> StatusBadge(label = "LEAD", color = Gold500)
+                                    canTap -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Gold500,
+                                        ) {
+                                            Text(
+                                                text = "₹$proposedBid",
+                                                fontFamily = MonoFont,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                color = Color(0xFF1A1200),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                    else -> StatusBadge(label = "CAP", color = Coral400)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BetweenPlayersCard(
+    room: AuctionRoom,
+    isHost: Boolean,
+    isBusy: Boolean,
+    onBringNextPlayer: () -> Unit,
+    onOpenAddPlayers: () -> Unit,
+    onRequeueUnsold: () -> Unit,
+    onFinishAuction: () -> Unit,
+) {
+    val upcoming = room.upcomingPlayers.size
+    val unsold = room.unsoldPlayers.size
+    val sold = room.soldPlayers.size
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = StadiumNavy900,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(22.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Gavel,
+                contentDescription = null,
+                tint = Gold500,
+                modifier = Modifier.size(38.dp),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = if (upcoming > 0) "READY FOR NEXT PLAYER" else "ALL UPCOMING PLAYERS DONE",
+                fontFamily = DisplayFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MiniStatTile("SOLD", "$sold", Emerald400, Modifier.weight(1f))
+                MiniStatTile("UPCOMING", "$upcoming", Gold500, Modifier.weight(1f))
+                MiniStatTile("UNSOLD", "$unsold", Coral400, Modifier.weight(1f))
+            }
+
+            if (isHost) {
+                Spacer(modifier = Modifier.height(18.dp))
+                if (upcoming > 0) {
+                    Button(
+                        onClick = onBringNextPlayer,
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Gold500,
+                            contentColor = Color(0xFF1A1200),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("bring_next_player_button"),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("BRING NEXT PLAYER LIVE", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else {
+                    if (unsold > 0) {
+                        Button(
+                            onClick = onRequeueUnsold,
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Gold500,
+                                contentColor = Color(0xFF1A1200),
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("RE-QUEUE $unsold UNSOLD")
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenAddPlayers,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(50.dp),
+                        ) {
+                            Text("Add Players")
+                        }
+                        Button(
+                            onClick = onFinishAuction,
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Emerald500,
+                                contentColor = Color(0xFF022015),
+                            ),
+                            modifier = Modifier.weight(1f).height(50.dp),
+                        ) {
+                            Text("Finish Auction")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentBidsCard(room: AuctionRoom) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = StadiumNavy850,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "BID HISTORY",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 1.sp,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            room.recentBids.take(6).forEachIndexed { idx, bid ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (idx == 0) "★ ${bid.bidderName}" else bid.bidderName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
+                        color = if (idx == 0) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "₹${bid.amount}",
+                        fontFamily = MonoFont,
+                        fontWeight = FontWeight.Bold,
+                        color = if (idx == 0) Gold400 else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompletedStageBanner(room: AuctionRoom) {
+    val totalSpent = room.bidders.values.sumOf { it.amountSpent }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = StadiumNavy900,
+        border = BorderStroke(1.5.dp, Emerald400.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(22.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.EmojiEvents,
+                contentDescription = null,
+                tint = Gold500,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "AUCTION COMPLETE",
+                fontFamily = DisplayFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 32.sp,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MiniStatTile("SOLD", "${room.soldPlayers.size}", Emerald400, Modifier.weight(1f))
+                MiniStatTile("SPENT", "₹$totalSpent", Gold500, Modifier.weight(1f))
+                MiniStatTile("TEAMS", "${room.bidders.size}", Color(0xFF38BDF8), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompletedTeamRow(
+    bidder: BidderEntry,
+    minPlayers: Int,
+    squadNames: List<String>,
+) {
+    val met = bidder.playersOwned >= minPlayers
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = StadiumNavy850,
+        border = BorderStroke(1.dp, if (met) Emerald400.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BidderAvatar(name = bidder.name, colorIndex = bidder.avatarColorIndex, size = 40.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(bidder.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        if (met) Icon(Icons.Rounded.CheckCircle, contentDescription = "Min squad met", tint = Emerald400, modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = "${bidder.playersOwned}/$minPlayers players • Left ₹${bidder.amountLeft}",
+                        fontFamily = MonoFont,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text("₹${bidder.amountSpent}", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = Gold500)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            PurseBar(amountLeft = bidder.amountLeft)
+            if (squadNames.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = squadNames.joinToString("  •  "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStatTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = StadiumNavy800,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        modifier = modifier,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+        ) {
+            Text(
+                text = value,
+                fontFamily = MonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = accent,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+            )
+        }
+    }
+}
