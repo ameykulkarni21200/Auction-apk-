@@ -132,8 +132,9 @@ class AuctionRepository(
 
     suspend fun createAuction(
         title: String,
-        minPlayersPerTeam: Int,
+        fixedPlayersPerTeam: Int,
         auctioneerName: String,
+        startingPurse: Long = AuctionConstants.DEFAULT_STARTING_PURSE,
     ): Result<String> {
         var path = "auctions"
         return try {
@@ -141,9 +142,13 @@ class AuctionRepository(
             val cleanTitle = title.trim().take(80)
             val cleanHost = auctioneerName.trim().ifBlank { requireDisplayName("Auctioneer") }.take(60)
             require(cleanTitle.isNotEmpty()) { "Enter an auction name" }
-            require(minPlayersPerTeam in AuctionConstants.MIN_PLAYERS_LOWER_BOUND..AuctionConstants.MIN_PLAYERS_UPPER_BOUND) {
-                "Min players must be between ${AuctionConstants.MIN_PLAYERS_LOWER_BOUND} and ${AuctionConstants.MIN_PLAYERS_UPPER_BOUND}"
+            require(fixedPlayersPerTeam in AuctionConstants.MIN_PLAYERS_LOWER_BOUND..AuctionConstants.MIN_PLAYERS_UPPER_BOUND) {
+                "Fixed players must be between ${AuctionConstants.MIN_PLAYERS_LOWER_BOUND} and ${AuctionConstants.MIN_PLAYERS_UPPER_BOUND}"
             }
+            require(AuctionConstants.isValidStartingPurse(startingPurse)) {
+                "Total purse must be a multiple of ₹${AuctionConstants.PURSE_MULTIPLE} between ₹${AuctionConstants.MIN_STARTING_PURSE} and ₹${AuctionConstants.MAX_STARTING_PURSE}"
+            }
+            val basePrice = AuctionConstants.basePriceForPurse(startingPurse)
 
             // Pick a guaranteed unused 6-char room code
             var roomCode = AuctionConstants.generateRoomCode()
@@ -159,9 +164,9 @@ class AuctionRepository(
                 "title" to cleanTitle,
                 "auctioneerId" to uid,
                 "auctioneerName" to cleanHost,
-                "startingPurse" to AuctionConstants.STARTING_PURSE,
-                "basePrice" to AuctionConstants.BASE_PRICE,
-                "minPlayersPerTeam" to minPlayersPerTeam.toLong(),
+                "startingPurse" to startingPurse,
+                "basePrice" to basePrice,
+                "minPlayersPerTeam" to fixedPlayersPerTeam.toLong(),
                 "status" to AuctionStatus.SETUP.name,
                 "activePlayerId" to "",
                 "activePlayerName" to "",
@@ -242,7 +247,7 @@ class AuctionRepository(
                         name = cleanName,
                         ownerUserId = uid,
                         manualEntry = false,
-                        amountLeft = AuctionConstants.STARTING_PURSE,
+                        amountLeft = room.startingPurse,
                         amountSpent = 0L,
                         playersOwned = 0L,
                         avatarColorIndex = colorIndex,
@@ -256,7 +261,7 @@ class AuctionRepository(
                         mapOf(
                             "memberUids" to updatedMembers,
                             "bidders" to updatedBidders,
-                            "lastEventText" to "$cleanName joined with ₹50 purse",
+                            "lastEventText" to "$cleanName joined with ₹${room.startingPurse} purse",
                             "updatedAt" to FieldValue.serverTimestamp(),
                         ),
                     )
@@ -315,24 +320,69 @@ class AuctionRepository(
 
     // --- Auctioneer Setup Controls ---
 
-    suspend fun updateMinPlayersPerTeam(roomCode: String, newMin: Int): Result<Unit> {
+    suspend fun updateFixedPlayersPerTeam(roomCode: String, newFixed: Int): Result<Unit> {
         val path = "auctions/$roomCode"
         return try {
             val uid = requireUserId()
-            require(newMin in AuctionConstants.MIN_PLAYERS_LOWER_BOUND..AuctionConstants.MIN_PLAYERS_UPPER_BOUND) {
-                "Min players must be between ${AuctionConstants.MIN_PLAYERS_LOWER_BOUND} and ${AuctionConstants.MIN_PLAYERS_UPPER_BOUND}"
+            require(newFixed in AuctionConstants.MIN_PLAYERS_LOWER_BOUND..AuctionConstants.MIN_PLAYERS_UPPER_BOUND) {
+                "Fixed players must be between ${AuctionConstants.MIN_PLAYERS_LOWER_BOUND} and ${AuctionConstants.MIN_PLAYERS_UPPER_BOUND}"
             }
             val ref = db.collection("auctions").document(roomCode)
             db.runTransaction { tx ->
                 val room = tx.get(ref).toObject(AuctionRoom::class.java)
                     ?: throw IllegalStateException("Room not found")
                 check(room.auctioneerId == uid) { "Only the auctioneer can change this rule." }
-                check(room.parsedStatus == AuctionStatus.SETUP) { "Min players is locked once the auction starts." }
+                check(room.parsedStatus == AuctionStatus.SETUP) { "Fixed players per team is locked once the auction starts." }
                 tx.update(
                     ref,
                     mapOf(
-                        "minPlayersPerTeam" to newMin.toLong(),
-                        "lastEventText" to "Min squad set to $newMin players per team",
+                        "minPlayersPerTeam" to newFixed.toLong(),
+                        "lastEventText" to "Fixed squad set to $newFixed players per team",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStartingPurse(roomCode: String, newPurse: Long): Result<Unit> {
+        val path = "auctions/$roomCode"
+        return try {
+            val uid = requireUserId()
+            require(AuctionConstants.isValidStartingPurse(newPurse)) {
+                "Total purse must be a multiple of ₹${AuctionConstants.PURSE_MULTIPLE} between ₹${AuctionConstants.MIN_STARTING_PURSE} and ₹${AuctionConstants.MAX_STARTING_PURSE}"
+            }
+            val newBase = AuctionConstants.basePriceForPurse(newPurse)
+            val ref = db.collection("auctions").document(roomCode)
+            db.runTransaction { tx ->
+                val room = tx.get(ref).toObject(AuctionRoom::class.java)
+                    ?: throw IllegalStateException("Room not found")
+                check(room.auctioneerId == uid) { "Only the auctioneer can change the total purse." }
+                check(room.parsedStatus == AuctionStatus.SETUP) { "Total purse is locked once the auction starts." }
+                val updatedBidders = room.bidders.mapValues { (_, bidder) ->
+                    bidder.copy(
+                        amountLeft = newPurse,
+                        amountSpent = 0L,
+                        playersOwned = 0L,
+                    ).toMap()
+                }
+                val updatedPlayers = room.players.mapValues { (_, player) ->
+                    player.copy(basePrice = newBase).toMap()
+                }
+                tx.update(
+                    ref,
+                    mapOf(
+                        "startingPurse" to newPurse,
+                        "basePrice" to newBase,
+                        "bidders" to updatedBidders,
+                        "players" to updatedPlayers,
+                        "lastEventText" to "Total purse set to ₹$newPurse (base ₹$newBase)",
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )
@@ -372,7 +422,7 @@ class AuctionRepository(
                         playerId = pid,
                         name = name,
                         roleLabel = role.ifBlank { "Player" },
-                        basePrice = AuctionConstants.BASE_PRICE,
+                        basePrice = room.effectiveBasePrice,
                         status = PlayerStatus.UPCOMING.name,
                         orderIndex = nextOrder++,
                     ).toMap()
@@ -453,7 +503,7 @@ class AuctionRepository(
                     name = cleanName,
                     ownerUserId = uid,
                     manualEntry = true,
-                    amountLeft = AuctionConstants.STARTING_PURSE,
+                    amountLeft = room.startingPurse,
                     amountSpent = 0L,
                     playersOwned = 0L,
                     avatarColorIndex = (room.bidders.size % 8).toLong(),
@@ -463,7 +513,7 @@ class AuctionRepository(
                     ref,
                     mapOf(
                         "bidders" to updatedBidders,
-                        "lastEventText" to "$cleanName added with ₹50 purse",
+                        "lastEventText" to "$cleanName added with ₹${room.startingPurse} purse",
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )
@@ -548,7 +598,7 @@ class AuctionRepository(
                         "bidCount" to 0L,
                         "players" to updatedPlayers,
                         "recentBids" to emptyList<Map<String, Any>>(),
-                        "lastEventText" to "${target.name} is LIVE — Base ₹1",
+                        "lastEventText" to "${target.name} is LIVE — Base ₹${room.effectiveBasePrice}",
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )
@@ -595,10 +645,10 @@ class AuctionRepository(
                 val validationError = AuctionMath.validateBid(
                     bidAmount = bidAmount,
                     bidder = bidder,
-                    minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+                    fixedPlayersPerTeam = room.fixedPlayersPerTeam,
                     currentBid = room.currentBid,
                     highestBidderId = room.highestBidderId,
-                    basePrice = room.basePrice,
+                    basePrice = room.effectiveBasePrice,
                 )
                 if (validationError != null) {
                     throw IllegalArgumentException(validationError)
@@ -650,7 +700,7 @@ class AuctionRepository(
                 val activeId = room.activePlayerId
                 check(activeId.isNotBlank()) { "No active player on the block." }
                 val winnerId = room.highestBidderId
-                check(winnerId.isNotBlank() && room.currentBid >= room.basePrice) {
+                check(winnerId.isNotBlank() && room.currentBid >= room.effectiveBasePrice) {
                     "No valid bids yet. Mark Unsold instead."
                 }
                 val winner = room.bidders[winnerId]
@@ -658,15 +708,20 @@ class AuctionRepository(
                 val player = room.players[activeId]
                     ?: throw IllegalStateException("Active player not found.")
 
-                // Final safety check on purse & min-squad reservation
+                // Enforce fixed squad cap
+                check(winner.playersOwned < room.minPlayersPerTeam) {
+                    "${winner.name}'s squad is already full (${winner.playersOwned}/${room.fixedPlayersPerTeam})."
+                }
+
+                // Final safety check on purse & fixed-squad reservation
                 val maxAllowed = AuctionMath.calculateMaxAllowedBid(
                     amountLeft = winner.amountLeft,
                     playersOwned = winner.playersOwned.toInt(),
-                    minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
-                    basePrice = room.basePrice,
+                    fixedPlayersPerTeam = room.fixedPlayersPerTeam,
+                    basePrice = room.effectiveBasePrice,
                 )
                 check(room.currentBid <= maxAllowed) {
-                    "${winner.name} can only spend up to ₹$maxAllowed to still meet min squad."
+                    "${winner.name} can only spend up to ₹$maxAllowed to complete their squad."
                 }
 
                 val updatedWinner = winner.copy(
@@ -788,7 +843,7 @@ class AuctionRepository(
                         "lastEventText" to if (prev != null) {
                             "Bid undone — back to ${prev.bidderName} (₹${prev.amount})"
                         } else {
-                            "Bid undone — back to base ₹1"
+                            "Bid undone — back to base ₹${room.effectiveBasePrice}"
                         },
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),

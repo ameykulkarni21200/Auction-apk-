@@ -8,16 +8,28 @@ import com.google.firebase.firestore.ServerTimestamp
 import kotlin.random.Random
 
 object AuctionConstants {
+    const val DEFAULT_STARTING_PURSE = 50L
     const val STARTING_PURSE = 50L
+    const val MIN_STARTING_PURSE = 50L
+    const val MAX_STARTING_PURSE = 5_000_000L
+    const val PURSE_MULTIPLE = 50L
     const val BASE_PRICE = 1L
     const val MIN_PLAYERS_LOWER_BOUND = 1
     const val MIN_PLAYERS_UPPER_BOUND = 25
-    const val DEFAULT_MIN_PLAYERS = 3
+    const val DEFAULT_FIXED_PLAYERS = 3
     const val MAX_BIDDERS = 40
     const val MAX_PLAYERS = 150
     const val MAX_RECENT_BIDS = 30
     const val ROOM_CODE_LENGTH = 6
     private const val ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+    val PURSE_PRESETS = listOf(50L, 100L, 250L, 500L, 1000L)
+
+    fun basePriceForPurse(startingPurse: Long): Long =
+        (startingPurse / PURSE_MULTIPLE).coerceAtLeast(1L)
+
+    fun isValidStartingPurse(amount: Long): Boolean =
+        amount in MIN_STARTING_PURSE..MAX_STARTING_PURSE && amount % PURSE_MULTIPLE == 0L
 
     fun generateRoomCode(): String = buildString {
         repeat(ROOM_CODE_LENGTH) {
@@ -72,33 +84,46 @@ enum class MemberRole {
 
 /**
  * Exact auction financial rules:
- * - Starting purse: 50 Rs
- * - Base price per player: 1 Rs
- * - Max bid for a player = Amount left - max(0, minPlayersPerTeam - (playersOwned + 1)) * BASE_PRICE
+ * - Host sets Fixed Players Per Team (exact max squad size; bidders cannot exceed it)
+ * - Host sets Total Starting Purse (default ₹50, multiples of 50)
+ * - Unit scale = totalAuctionValue / 50 (also equals Base Price per player)
+ * - If squad is already full (playersOwned >= fixedPlayersPerTeam): maxAllowedBid = 0
+ * - Otherwise: maxAllowedBid = Amount left - (fixedPlayersPerTeam - (playersOwned + 1)) * (totalAuctionValue / 50)
  */
 data class BidLimitBreakdown(
     val amountLeft: Long,
     val playersOwned: Int,
-    val minPlayersPerTeam: Int,
+    val fixedPlayersPerTeam: Int,
+    val basePrice: Long,
     val stillNeededAfterWin: Int,
-    val reservedForMinSquad: Long,
+    val reservedForSquad: Long,
     val maxAllowedBid: Long,
     val minNextBid: Long,
 ) {
-    val canAffordNextBid: Boolean get() = maxAllowedBid >= minNextBid
-    val minSquadMet: Boolean get() = playersOwned >= minPlayersPerTeam
+    val isSquadFull: Boolean get() = playersOwned >= fixedPlayersPerTeam
+    val canAffordNextBid: Boolean get() = !isSquadFull && maxAllowedBid >= minNextBid
 }
 
 object AuctionMath {
+    fun scaleForPurse(startingPurse: Long): Long =
+        AuctionConstants.basePriceForPurse(startingPurse)
+
+    fun bidIncrements(basePrice: Long): List<Long> {
+        val unit = basePrice.coerceAtLeast(1L)
+        return listOf(unit, unit * 2L, unit * 5L)
+    }
+
     fun calculateMaxAllowedBid(
         amountLeft: Long,
         playersOwned: Int,
-        minPlayersPerTeam: Int,
+        fixedPlayersPerTeam: Int,
         basePrice: Long = AuctionConstants.BASE_PRICE,
     ): Long {
+        if (playersOwned >= fixedPlayersPerTeam) return 0L
+        val unit = basePrice.coerceAtLeast(1L)
         val ownedAfterWin = playersOwned + 1
-        val remainingNeeded = (minPlayersPerTeam - ownedAfterWin).coerceAtLeast(0)
-        val reservedAmount = remainingNeeded * basePrice
+        val remainingNeeded = (fixedPlayersPerTeam - ownedAfterWin).coerceAtLeast(0)
+        val reservedAmount = remainingNeeded * unit
         return (amountLeft - reservedAmount).coerceAtLeast(0L)
     }
 
@@ -106,26 +131,32 @@ object AuctionMath {
         currentBid: Long,
         hasHighestBidder: Boolean,
         basePrice: Long = AuctionConstants.BASE_PRICE,
-    ): Long = if (!hasHighestBidder || currentBid <= 0L) basePrice else currentBid + 1L
+    ): Long {
+        val unit = basePrice.coerceAtLeast(1L)
+        return if (!hasHighestBidder || currentBid <= 0L) unit else currentBid + unit
+    }
 
     fun getBreakdown(
         bidder: BidderEntry,
-        minPlayersPerTeam: Int,
+        fixedPlayersPerTeam: Int,
         currentBid: Long,
         hasHighestBidder: Boolean,
         basePrice: Long = AuctionConstants.BASE_PRICE,
     ): BidLimitBreakdown {
+        val unit = basePrice.coerceAtLeast(1L)
         val ownedInt = bidder.playersOwned.toInt()
-        val stillNeededAfterWin = (minPlayersPerTeam - (ownedInt + 1)).coerceAtLeast(0)
-        val reserved = stillNeededAfterWin * basePrice
-        val maxAllowed = (bidder.amountLeft - reserved).coerceAtLeast(0L)
-        val minNext = calculateMinNextBid(currentBid, hasHighestBidder, basePrice)
+        val isFull = ownedInt >= fixedPlayersPerTeam
+        val stillNeededAfterWin = if (isFull) 0 else (fixedPlayersPerTeam - (ownedInt + 1)).coerceAtLeast(0)
+        val reserved = stillNeededAfterWin * unit
+        val maxAllowed = if (isFull) 0L else (bidder.amountLeft - reserved).coerceAtLeast(0L)
+        val minNext = calculateMinNextBid(currentBid, hasHighestBidder, unit)
         return BidLimitBreakdown(
             amountLeft = bidder.amountLeft,
             playersOwned = ownedInt,
-            minPlayersPerTeam = minPlayersPerTeam,
+            fixedPlayersPerTeam = fixedPlayersPerTeam,
+            basePrice = unit,
             stillNeededAfterWin = stillNeededAfterWin,
-            reservedForMinSquad = reserved,
+            reservedForSquad = reserved,
             maxAllowedBid = maxAllowed,
             minNextBid = minNext,
         )
@@ -134,27 +165,32 @@ object AuctionMath {
     fun validateBid(
         bidAmount: Long,
         bidder: BidderEntry,
-        minPlayersPerTeam: Int,
+        fixedPlayersPerTeam: Int,
         currentBid: Long,
         highestBidderId: String,
         basePrice: Long = AuctionConstants.BASE_PRICE,
     ): String? {
+        val unit = basePrice.coerceAtLeast(1L)
+        if (bidder.playersOwned >= fixedPlayersPerTeam) {
+            return "${bidder.name}'s squad is already full (${bidder.playersOwned}/$fixedPlayersPerTeam players)"
+        }
         if (highestBidderId == bidder.bidderId) {
             return "You are already the highest bidder"
         }
-        val minNext = calculateMinNextBid(currentBid, highestBidderId.isNotBlank(), basePrice)
+        val minNext = calculateMinNextBid(currentBid, highestBidderId.isNotBlank(), unit)
         val maxAllowed = calculateMaxAllowedBid(
             amountLeft = bidder.amountLeft,
             playersOwned = bidder.playersOwned.toInt(),
-            minPlayersPerTeam = minPlayersPerTeam,
-            basePrice = basePrice,
+            fixedPlayersPerTeam = fixedPlayersPerTeam,
+            basePrice = unit,
         )
         if (bidAmount > bidder.amountLeft) {
             return "Cannot bid more than amount left (₹${bidder.amountLeft})"
         }
         if (bidAmount > maxAllowed) {
-            val needAfter = (minPlayersPerTeam - (bidder.playersOwned.toInt() + 1)).coerceAtLeast(0)
-            return "Max allowed is ₹$maxAllowed (must keep ₹$needAfter for $needAfter min player${if (needAfter == 1) "" else "s"})"
+            val needAfter = (fixedPlayersPerTeam - (bidder.playersOwned.toInt() + 1)).coerceAtLeast(0)
+            val reserve = needAfter * unit
+            return "Max allowed is ₹$maxAllowed (must keep ₹$reserve for $needAfter more player${if (needAfter == 1) "" else "s"} × ₹$unit)"
         }
         if (bidAmount < minNext) {
             return "Bid must be at least ₹$minNext"
@@ -195,7 +231,7 @@ data class BidderEntry(
     val name: String = "",
     val ownerUserId: String = "",
     val manualEntry: Boolean = false,
-    val amountLeft: Long = AuctionConstants.STARTING_PURSE,
+    val amountLeft: Long = AuctionConstants.DEFAULT_STARTING_PURSE,
     val amountSpent: Long = 0L,
     val playersOwned: Long = 0L,
     val avatarColorIndex: Long = 0L,
@@ -266,9 +302,9 @@ data class AuctionRoom(
     val title: String = "",
     val auctioneerId: String = "",
     val auctioneerName: String = "",
-    val startingPurse: Long = AuctionConstants.STARTING_PURSE,
+    val startingPurse: Long = AuctionConstants.DEFAULT_STARTING_PURSE,
     val basePrice: Long = AuctionConstants.BASE_PRICE,
-    val minPlayersPerTeam: Long = AuctionConstants.DEFAULT_MIN_PLAYERS.toLong(),
+    val minPlayersPerTeam: Long = AuctionConstants.DEFAULT_FIXED_PLAYERS.toLong(),
     val status: String = AuctionStatus.SETUP.name,
     val activePlayerId: String = "",
     val activePlayerName: String = "",
@@ -287,6 +323,12 @@ data class AuctionRoom(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedStatus: AuctionStatus get() = AuctionStatus.fromRaw(status)
+
+    /** Kept backed by `minPlayersPerTeam` field for seamless compatibility with existing rooms. */
+    val fixedPlayersPerTeam: Int get() = minPlayersPerTeam.toInt()
+
+    val effectiveBasePrice: Long
+        get() = if (basePrice > 0L) basePrice else AuctionConstants.basePriceForPurse(startingPurse)
 
     val sortedPlayers: List<PlayerEntry>
         get() = players.values.sortedBy { it.orderIndex }

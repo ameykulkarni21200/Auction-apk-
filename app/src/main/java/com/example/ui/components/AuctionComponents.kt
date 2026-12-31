@@ -195,9 +195,11 @@ fun PurseBar(
 fun MaxBidBreakdownCard(
     breakdown: BidLimitBreakdown,
     isLeading: Boolean,
+    startingPurse: Long = AuctionConstants.DEFAULT_STARTING_PURSE,
     modifier: Modifier = Modifier,
 ) {
     val accent = when {
+        breakdown.isSquadFull -> Emerald400
         isLeading -> Emerald400
         breakdown.canAffordNextBid -> Gold500
         else -> Coral400
@@ -217,7 +219,7 @@ fun MaxBidBreakdownCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = when {
-                            isLeading -> Icons.Rounded.CheckCircle
+                            breakdown.isSquadFull || isLeading -> Icons.Rounded.CheckCircle
                             breakdown.canAffordNextBid -> Icons.Rounded.Shield
                             else -> Icons.Rounded.WarningAmber
                         },
@@ -227,16 +229,20 @@ fun MaxBidBreakdownCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isLeading) "YOU ARE LEADING" else "YOUR MAX BID LIMIT",
+                        text = when {
+                            breakdown.isSquadFull -> "SQUAD FULL"
+                            isLeading -> "YOU ARE LEADING"
+                            else -> "YOUR MAX BID LIMIT"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                     )
                 }
                 Text(
-                    text = "Squad ${breakdown.playersOwned}/${breakdown.minPlayersPerTeam}",
+                    text = "Squad ${breakdown.playersOwned}/${breakdown.fixedPlayersPerTeam}",
                     fontFamily = MonoFont,
                     fontSize = 12.sp,
-                    color = if (breakdown.minSquadMet) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (breakdown.isSquadFull) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -255,9 +261,13 @@ fun MaxBidBreakdownCard(
                     modifier = Modifier.align(Alignment.Bottom).padding(bottom = 2.dp),
                 )
                 MetricMiniColumn(
-                    label = "Reserve (${breakdown.stillNeededAfterWin} min)",
-                    value = "₹${breakdown.reservedForMinSquad}",
-                    valueColor = if (breakdown.reservedForMinSquad > 0) Coral400 else Emerald400,
+                    label = if (breakdown.isSquadFull) {
+                        "Slots left"
+                    } else {
+                        "Reserve (${breakdown.stillNeededAfterWin} × ₹${breakdown.basePrice})"
+                    },
+                    value = if (breakdown.isSquadFull) "0" else "₹${breakdown.reservedForSquad}",
+                    valueColor = if (!breakdown.isSquadFull && breakdown.reservedForSquad > 0) Coral400 else Emerald400,
                 )
                 Text(
                     text = "=",
@@ -268,13 +278,13 @@ fun MaxBidBreakdownCard(
                 )
                 MetricMiniColumn(
                     label = "Max Bid",
-                    value = "₹${breakdown.maxAllowedBid}",
+                    value = if (breakdown.isSquadFull) "FULL" else "₹${breakdown.maxAllowedBid}",
                     valueColor = accent,
                 )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            PurseBar(amountLeft = breakdown.amountLeft)
+            PurseBar(amountLeft = breakdown.amountLeft, startingPurse = startingPurse)
         }
     }
 }

@@ -33,11 +33,16 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +54,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -226,7 +232,7 @@ fun LobbyScreen(
 
                             Column(modifier = Modifier.padding(20.dp)) {
                                 StatusBadge(
-                                    label = "₹50 PURSE  •  ₹1 BASE PRICE",
+                                    label = "₹50+ PURSE  •  FIXED SQUAD",
                                     color = Gold500,
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -240,7 +246,7 @@ fun LobbyScreen(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Host an auction with your player list & minimum squad rule, or join a friend's room with their 6-character code.",
+                                    text = "Host an auction with your player pool, total purse & fixed squad size, or join a friend's room with their 6-character code.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -423,8 +429,8 @@ fun LobbyScreen(
             defaultHostName = userDisplayName,
             isBusy = isBusy,
             onDismiss = { showCreateDialog = false },
-            onCreate = { title, minPlayers, hostName ->
-                viewModel.createAuction(title, minPlayers, hostName)
+            onCreate = { title, fixedPlayers, hostName, startingPurse ->
+                viewModel.createAuction(title, fixedPlayers, hostName, startingPurse)
             },
         )
     }
@@ -539,21 +545,29 @@ private fun MembershipCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateAuctionDialog(
     defaultHostName: String,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onCreate: (String, Int, String) -> Unit,
+    onCreate: (String, Int, String, Long) -> Unit,
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var hostName by rememberSaveable { mutableStateOf(defaultHostName) }
-    var minPlayers by rememberSaveable { mutableIntStateOf(AuctionConstants.DEFAULT_MIN_PLAYERS) }
+    var fixedPlayers by rememberSaveable { mutableIntStateOf(AuctionConstants.DEFAULT_FIXED_PLAYERS) }
+    var purseText by rememberSaveable { mutableStateOf(AuctionConstants.DEFAULT_STARTING_PURSE.toString()) }
+
+    val parsedPurse = purseText.toLongOrNull() ?: 0L
+    val isPurseValid = AuctionConstants.isValidStartingPurse(parsedPurse)
+    val effectivePurse = if (isPurseValid) parsedPurse else AuctionConstants.DEFAULT_STARTING_PURSE
+    val effectiveBase = AuctionConstants.basePriceForPurse(effectivePurse)
 
     val openingMaxBid = AuctionMath.calculateMaxAllowedBid(
-        amountLeft = AuctionConstants.STARTING_PURSE,
+        amountLeft = effectivePurse,
         playersOwned = 0,
-        minPlayersPerTeam = minPlayers,
+        fixedPlayersPerTeam = fixedPlayers,
+        basePrice = effectiveBase,
     )
 
     AlertDialog(
@@ -597,50 +611,105 @@ private fun CreateAuctionDialog(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "Min Players Per Team",
+                            text = "Fixed Players Per Team",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Fixed before the auction starts",
+                            text = "Exact max squad size for every bidder",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             IconButton(
-                                onClick = { if (minPlayers > 1) minPlayers-- },
+                                onClick = { if (fixedPlayers > 1) fixedPlayers-- },
                                 modifier = Modifier
                                     .background(StadiumNavy900, CircleShape)
                                     .testTag("min_players_minus"),
                             ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease min players", tint = Gold500)
+                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease fixed players", tint = Gold500)
                             }
                             Text(
-                                text = "$minPlayers players",
+                                text = "$fixedPlayers players",
                                 fontFamily = MonoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 20.sp,
                                 color = Gold500,
                             )
                             IconButton(
-                                onClick = { if (minPlayers < 25) minPlayers++ },
+                                onClick = { if (fixedPlayers < 25) fixedPlayers++ },
                                 modifier = Modifier
                                     .background(StadiumNavy900, CircleShape)
                                     .testTag("min_players_plus"),
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Increase min players", tint = Gold500)
+                                Icon(Icons.Rounded.Add, contentDescription = "Increase fixed players", tint = Gold500)
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = StadiumNavy800,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Total Auction Purse",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Multiples of ₹50 (all values scale by Purse ÷ 50)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            AuctionConstants.PURSE_PRESETS.forEach { preset ->
+                                FilterChip(
+                                    selected = parsedPurse == preset,
+                                    onClick = { purseText = preset.toString() },
+                                    label = { Text("₹$preset", fontFamily = MonoFont, fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Gold500,
+                                        selectedLabelColor = Color(0xFF1A1200),
+                                    ),
+                                )
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = purseText,
+                            onValueChange = { raw -> purseText = raw.filter { it.isDigit() }.take(7) },
+                            label = { Text("Custom purse (₹)") },
+                            placeholder = { Text("50, 500, 5000, 5000000...") },
+                            isError = purseText.isNotBlank() && !isPurseValid,
+                            supportingText = {
+                                if (purseText.isNotBlank() && !isPurseValid) {
+                                    Text("Enter a multiple of 50 between ₹50 and ₹50,00,000")
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auction_purse_input"),
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Purse: ₹50  •  Base: ₹1  •  Opening Max Bid: ₹$openingMaxBid",
+                            text = "Purse: ₹$effectivePurse • Scale/Base: ₹$effectiveBase • Max Open Bid: ₹$openingMaxBid",
                             fontFamily = MonoFont,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = Emerald400,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
@@ -656,8 +725,8 @@ private fun CreateAuctionDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(title, minPlayers, hostName) },
-                enabled = title.isNotBlank() && !isBusy,
+                onClick = { onCreate(title, fixedPlayers, hostName, parsedPurse) },
+                enabled = title.isNotBlank() && isPurseValid && !isBusy,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Gold500,
                     contentColor = Color(0xFF1A1200),
@@ -722,7 +791,7 @@ private fun JoinAuctionDialog(
                         .testTag("bidder_name_input"),
                 )
                 Text(
-                    text = "You will automatically receive a ₹50 starting purse when you join.",
+                    text = "You will automatically receive the room's starting purse when you join.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Emerald400,
                 )

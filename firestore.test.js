@@ -132,8 +132,14 @@ test("Auctioneer creates room, adds players, and locks minPlayersPerTeam once LI
 
   // Reject ghost field / @DocumentId 'id'
   await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, id: ROOM_CODE }));
-  // Reject non-50 starting purse
-  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 100 }));
+  // Reject non-multiple-of-50 starting purse
+  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 120, basePrice: 2 }));
+  // Reject above max starting purse (50,00,000)
+  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 5000050, basePrice: 100001 }));
+  // Reject mismatched basePrice for startingPurse
+  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 500, basePrice: 1 }));
+  // Allow exact max starting purse (50,00,000 -> base 1,00,000)
+  await assertSucceeds(hostDb.collection("auctions").doc("MAX50L").set({ ...payload, roomCode: "MAX50L", startingPurse: 5000000, basePrice: 100000 }));
   // Reject future timestamp
   await assertFails(
     hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, createdAt: new Date(Date.now() + 60000) })
@@ -178,10 +184,17 @@ test("Auctioneer creates room, adds players, and locks minPlayersPerTeam once LI
     })
   );
 
-  // Once LIVE, minPlayersPerTeam cannot change
+  // Once LIVE, minPlayersPerTeam and startingPurse cannot change
   await assertFails(
     hostDb.collection("auctions").doc(ROOM_CODE).update({
       minPlayersPerTeam: 2,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    hostDb.collection("auctions").doc(ROOM_CODE).update({
+      startingPurse: 500,
+      basePrice: 10,
       updatedAt: new Date(Date.now() - 200),
     })
   );
@@ -312,3 +325,136 @@ test("Server-side max-bid formula enforced strictly on live friend bids", async 
     })
   );
 });
+
+test("Full squad bidder is strictly blocked from bidding even with money left", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("auctions").doc(ROOM_CODE).set(
+      baseAuctionPayload({
+        status: "LIVE",
+        minPlayersPerTeam: 5,
+        activePlayerId: "p_11",
+        activePlayerName: "Jasprit B",
+        activePlayerRole: "Bowler",
+        currentBid: 1,
+        highestBidderId: BOB_UID,
+        highestBidderName: "Bob",
+        highestBidderUserId: BOB_UID,
+        bidCount: 1,
+        memberUids: [AUCTIONEER_UID, ALICE_UID, BOB_UID],
+        bidders: {
+          [ALICE_UID]: bidderEntry(ALICE_UID, "Alice", { amountLeft: 12, amountSpent: 38, playersOwned: 5 }),
+          [BOB_UID]: bidderEntry(BOB_UID, "Bob", { amountLeft: 30, amountSpent: 20, playersOwned: 3 }),
+        },
+      })
+    );
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 2,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      bidCount: 2,
+      recentBids: [{ bidderName: "Alice", amount: 2, playerId: "p_11" }],
+      lastEventText: "Alice bid Rs 2",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Custom scaled purse (500 -> base 10) enforces exact purse on join, lock on LIVE, and scaled max-bid", async () => {
+  const hostDb = testEnv.authenticatedContext(AUCTIONEER_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Host creates room with 50 purse then updates to 500 (basePrice 10) in SETUP
+  await assertSucceeds(hostDb.collection("auctions").doc(ROOM_CODE).set(baseAuctionPayload()));
+  await assertSucceeds(
+    hostDb.collection("auctions").doc(ROOM_CODE).update({
+      startingPurse: 500,
+      basePrice: 10,
+      minPlayersPerTeam: 5,
+      lastEventText: "Total purse set to Rs 500",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Friend cannot join with old 50 purse on a 500 room
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      memberUids: [AUCTIONEER_UID, ALICE_UID],
+      bidders: {
+        [ALICE_UID]: bidderEntry(ALICE_UID, "Alice", { amountLeft: 50 }),
+      },
+      lastEventText: "Alice joined",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Friend joins with matching 500 purse -> SUCCEEDS
+  await assertSucceeds(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      memberUids: [AUCTIONEER_UID, ALICE_UID],
+      bidders: {
+        [ALICE_UID]: bidderEntry(ALICE_UID, "Alice", { amountLeft: 500 }),
+      },
+      lastEventText: "Alice joined",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Seed LIVE scaled state: fixed=5, basePrice=10, Alice has 120 left & 2 owned -> max = 120 - (5 - 3)*10 = 100
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("auctions").doc(ROOM_CODE).set(
+      baseAuctionPayload({
+        startingPurse: 500,
+        basePrice: 10,
+        minPlayersPerTeam: 5,
+        status: "LIVE",
+        activePlayerId: "p_2",
+        activePlayerName: "Shubman G",
+        activePlayerRole: "Batsman",
+        currentBid: 20,
+        highestBidderId: BOB_UID,
+        highestBidderName: "Bob",
+        highestBidderUserId: BOB_UID,
+        bidCount: 1,
+        memberUids: [AUCTIONEER_UID, ALICE_UID, BOB_UID],
+        bidders: {
+          [ALICE_UID]: bidderEntry(ALICE_UID, "Alice", { amountLeft: 120, amountSpent: 380, playersOwned: 2 }),
+          [BOB_UID]: bidderEntry(BOB_UID, "Bob", { amountLeft: 400, amountSpent: 100, playersOwned: 1 }),
+        },
+      })
+    );
+  });
+
+  // 101 denied (must reserve 2 * 10 = 20)
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 101,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      bidCount: 2,
+      recentBids: [{ bidderName: "Alice", amount: 101, playerId: "p_2" }],
+      lastEventText: "Alice bid Rs 101",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 100 allowed
+  await assertSucceeds(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 100,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      bidCount: 2,
+      recentBids: [{ bidderName: "Alice", amount: 100, playerId: "p_2" }],
+      lastEventText: "Alice bid Rs 100",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

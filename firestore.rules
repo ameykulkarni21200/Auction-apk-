@@ -38,8 +38,10 @@ service cloud.firestore {
              isValidTimestamp(d.updatedAt);
     }
 
-    function maxAllowedBidForBidder(amountLeft, playersOwned, minPlayersPerTeam) {
-      return amountLeft - (minPlayersPerTeam > (playersOwned + 1) ? (minPlayersPerTeam - (playersOwned + 1)) : 0);
+    function maxAllowedBidForBidder(amountLeft, playersOwned, fixedPlayersPerTeam, basePrice) {
+      return playersOwned >= fixedPlayersPerTeam
+        ? 0
+        : amountLeft - (fixedPlayersPerTeam > (playersOwned + 1) ? (fixedPlayersPerTeam - (playersOwned + 1)) * basePrice : 0);
     }
 
     function isValidAuctionCore(d) {
@@ -47,14 +49,14 @@ service cloud.firestore {
              d.title is string && d.title.size() >= 1 && d.title.size() <= 80 &&
              d.auctioneerId is string && d.auctioneerId.size() >= 1 && d.auctioneerId.size() <= 128 &&
              d.auctioneerName is string && d.auctioneerName.size() >= 1 && d.auctioneerName.size() <= 60 &&
-             d.startingPurse == 50 &&
-             d.basePrice == 1 &&
+             d.startingPurse is int && d.startingPurse >= 50 && d.startingPurse <= 5000000 && d.startingPurse % 50 == 0 &&
+             d.basePrice is int && d.basePrice == d.startingPurse / 50 &&
              d.minPlayersPerTeam is int && d.minPlayersPerTeam >= 1 && d.minPlayersPerTeam <= 25 &&
              d.status in ['SETUP', 'LIVE', 'COMPLETED'] &&
              d.activePlayerId is string && d.activePlayerId.size() <= 128 &&
              d.activePlayerName is string && d.activePlayerName.size() <= 80 &&
              d.activePlayerRole is string && d.activePlayerRole.size() <= 40 &&
-             d.currentBid is int && d.currentBid >= 0 && d.currentBid <= 50 &&
+             d.currentBid is int && d.currentBid >= 0 && d.currentBid <= d.startingPurse &&
              d.highestBidderId is string && d.highestBidderId.size() <= 128 &&
              d.highestBidderName is string && d.highestBidderName.size() <= 60 &&
              d.highestBidderUserId is string && d.highestBidderUserId.size() <= 128 &&
@@ -67,7 +69,7 @@ service cloud.firestore {
              isValidTimestamp(d.updatedAt);
     }
 
-    function isValidNewFriendBidder(b) {
+    function isValidNewFriendBidder(b, expectedPurse) {
       return b is map &&
              b.keys().hasAll(['bidderId', 'name', 'ownerUserId', 'manualEntry', 'amountLeft', 'amountSpent', 'playersOwned', 'avatarColorIndex']) &&
              b.keys().hasOnly(['bidderId', 'name', 'ownerUserId', 'manualEntry', 'amountLeft', 'amountSpent', 'playersOwned', 'avatarColorIndex']) &&
@@ -75,7 +77,7 @@ service cloud.firestore {
              b.name is string && b.name.size() >= 1 && b.name.size() <= 60 &&
              b.ownerUserId == request.auth.uid &&
              b.manualEntry == false &&
-             b.amountLeft == 50 &&
+             b.amountLeft == expectedPurse &&
              b.amountSpent == 0 &&
              b.playersOwned == 0 &&
              b.avatarColorIndex is int && b.avatarColorIndex >= 0 && b.avatarColorIndex <= 7;
@@ -83,9 +85,9 @@ service cloud.firestore {
 
     function canAuctioneerUpdate(d, prev, changed) {
       return prev.auctioneerId == request.auth.uid &&
-             (prev.status == 'SETUP' || d.minPlayersPerTeam == prev.minPlayersPerTeam) &&
+             (prev.status == 'SETUP' || (d.minPlayersPerTeam == prev.minPlayersPerTeam && d.startingPurse == prev.startingPurse && d.basePrice == prev.basePrice)) &&
              changed.hasOnly([
-               'title', 'minPlayersPerTeam', 'status',
+               'title', 'minPlayersPerTeam', 'startingPurse', 'basePrice', 'status',
                'activePlayerId', 'activePlayerName', 'activePlayerRole',
                'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
                'bidCount', 'bidders', 'players', 'recentBids',
@@ -95,6 +97,8 @@ service cloud.firestore {
 
     function canFriendJoin(d, prev, changed) {
       return changed.hasOnly(['memberUids', 'bidders', 'lastEventText', 'updatedAt']) &&
+             d.startingPurse == prev.startingPurse &&
+             d.basePrice == prev.basePrice &&
              prev.status != 'COMPLETED' &&
              !(request.auth.uid in prev.memberUids) &&
              request.auth.uid in d.memberUids &&
@@ -105,7 +109,7 @@ service cloud.firestore {
              d.bidders.diff(prev.bidders).addedKeys().hasOnly([request.auth.uid]) &&
              d.bidders.diff(prev.bidders).removedKeys().size() == 0 &&
              d.bidders.diff(prev.bidders).changedKeys().size() == 0 &&
-             isValidNewFriendBidder(d.bidders[request.auth.uid]);
+             isValidNewFriendBidder(d.bidders[request.auth.uid], prev.startingPurse);
     }
 
     function canFriendBid(d, prev, changed) {
@@ -113,20 +117,24 @@ service cloud.firestore {
                'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
                'bidCount', 'recentBids', 'lastEventText', 'updatedAt'
              ]) &&
+             d.startingPurse == prev.startingPurse &&
+             d.basePrice == prev.basePrice &&
              prev.status == 'LIVE' &&
              prev.activePlayerId != '' &&
              prev.highestBidderId != request.auth.uid &&
              request.auth.uid in prev.memberUids &&
              request.auth.uid in prev.bidders &&
+             prev.bidders[request.auth.uid].playersOwned < prev.minPlayersPerTeam &&
              d.highestBidderId == request.auth.uid &&
              d.highestBidderUserId == request.auth.uid &&
              d.highestBidderName == prev.bidders[request.auth.uid].name &&
              d.currentBid > prev.currentBid &&
-             d.currentBid >= 1 &&
+             d.currentBid >= prev.basePrice &&
              d.currentBid <= maxAllowedBidForBidder(
                prev.bidders[request.auth.uid].amountLeft,
                prev.bidders[request.auth.uid].playersOwned,
-               prev.minPlayersPerTeam
+               prev.minPlayersPerTeam,
+               prev.basePrice
              ) &&
              d.bidCount == prev.bidCount + 1;
     }
@@ -219,8 +227,6 @@ service cloud.firestore {
                        isValidAuctionCore(request.resource.data) &&
                        request.resource.data.roomCode == resource.data.roomCode &&
                        request.resource.data.auctioneerId == resource.data.auctioneerId &&
-                       request.resource.data.startingPurse == resource.data.startingPurse &&
-                       request.resource.data.basePrice == resource.data.basePrice &&
                        request.resource.data.createdAt == resource.data.createdAt &&
                        (
                          canAuctioneerUpdate(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||

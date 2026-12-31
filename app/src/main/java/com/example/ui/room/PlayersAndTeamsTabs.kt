@@ -245,7 +245,8 @@ fun TeamsTab(
     onRemoveBidder: (String) -> Unit,
 ) {
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val minPlayers = room.minPlayersPerTeam.toInt()
+    val fixedPlayers = room.fixedPlayersPerTeam
+    val unitPrice = room.effectiveBasePrice
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -258,14 +259,28 @@ fun TeamsTab(
                 color = StadiumNavy800,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = "Max bid formula: Amount Left − (Min $minPlayers − (Owned + 1)) × ₹${room.basePrice}",
-                    fontFamily = MonoFont,
-                    fontSize = 11.sp,
-                    color = Gold500,
-                    textAlign = TextAlign.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(10.dp),
-                )
+                ) {
+                    Text(
+                        text = "Max bid formula: Amount Left − ($fixedPlayers − (Owned + 1)) × ₹$unitPrice",
+                        fontFamily = MonoFont,
+                        fontSize = 11.sp,
+                        color = Gold500,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (room.startingPurse != AuctionConstants.DEFAULT_STARTING_PURSE) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Scale: ₹${room.startingPurse} ÷ 50 = ₹$unitPrice • Fixed squad: $fixedPlayers players",
+                            fontFamily = MonoFont,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
 
@@ -293,12 +308,13 @@ fun TeamsTab(
                 val maxAllowed = AuctionMath.calculateMaxAllowedBid(
                     amountLeft = bidder.amountLeft,
                     playersOwned = bidder.playersOwned.toInt(),
-                    minPlayersPerTeam = minPlayers,
-                    basePrice = room.basePrice,
+                    fixedPlayersPerTeam = fixedPlayers,
+                    basePrice = unitPrice,
                 )
                 TeamLeaderboardCard(
                     bidder = bidder,
-                    minPlayers = minPlayers,
+                    fixedPlayers = fixedPlayers,
+                    startingPurse = room.startingPurse,
                     maxAllowed = maxAllowed,
                     squad = squad,
                     isMe = bidder.bidderId == currentUserId,
@@ -315,7 +331,8 @@ fun TeamsTab(
 @Composable
 private fun TeamLeaderboardCard(
     bidder: BidderEntry,
-    minPlayers: Int,
+    fixedPlayers: Int,
+    startingPurse: Long,
     maxAllowed: Long,
     squad: List<PlayerEntry>,
     isMe: Boolean,
@@ -324,7 +341,7 @@ private fun TeamLeaderboardCard(
     onToggle: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val metMin = bidder.playersOwned >= minPlayers
+    val isFull = bidder.playersOwned >= fixedPlayers
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = StadiumNavy850,
@@ -362,16 +379,20 @@ private fun TeamLeaderboardCard(
                         if (bidder.manualEntry) {
                             StatusBadge(label = "MANUAL", color = Color(0xFF38BDF8))
                         }
-                        if (metMin) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Minimum squad met", tint = Emerald400, modifier = Modifier.size(16.dp))
+                        if (isFull) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Squad full", tint = Emerald400, modifier = Modifier.size(16.dp))
                         }
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Squad ${bidder.playersOwned}/$minPlayers  •  Max Bid ₹$maxAllowed",
+                        text = if (isFull) {
+                            "Squad ${bidder.playersOwned}/$fixedPlayers  •  FULL"
+                        } else {
+                            "Squad ${bidder.playersOwned}/$fixedPlayers  •  Max Bid ₹$maxAllowed"
+                        },
                         fontFamily = MonoFont,
                         fontSize = 11.sp,
-                        color = if (metMin) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isFull) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -399,7 +420,7 @@ private fun TeamLeaderboardCard(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            PurseBar(amountLeft = bidder.amountLeft)
+            PurseBar(amountLeft = bidder.amountLeft, startingPurse = startingPurse)
 
             AnimatedVisibility(visible = isExpanded) {
                 Column(
@@ -455,6 +476,7 @@ private fun TeamLeaderboardCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddPlayersDialog(
+    basePrice: Long,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onAdd: (String, String) -> Unit,
@@ -488,7 +510,7 @@ fun AddPlayersDialog(
                         .testTag("add_players_input"),
                 )
                 Text(
-                    text = "Default role (all start at ₹1 base price):",
+                    text = "Default role (all start at ₹$basePrice base price):",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -531,6 +553,7 @@ fun AddPlayersDialog(
 
 @Composable
 fun AddBidderDialog(
+    startingPurse: Long,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onAdd: (String) -> Unit,
@@ -562,7 +585,7 @@ fun AddBidderDialog(
                         .testTag("add_bidder_name_input"),
                 )
                 Text(
-                    text = "Added bidders start with ₹50 purse. Friends with the APK can also join directly using the room code.",
+                    text = "Added bidders start with ₹$startingPurse purse. Friends with the APK can also join directly using the room code.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Emerald400,
                 )

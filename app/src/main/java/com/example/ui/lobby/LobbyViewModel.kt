@@ -56,14 +56,15 @@ class LobbyViewModel(
         }
     }
 
-    fun createAuction(title: String, minPlayers: Int, hostName: String) {
+    fun createAuction(title: String, fixedPlayers: Int, hostName: String, startingPurse: Long) {
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             val result = repository.createAuction(
                 title = title,
-                minPlayersPerTeam = minPlayers,
+                fixedPlayersPerTeam = fixedPlayers,
                 auctioneerName = hostName,
+                startingPurse = startingPurse,
             )
             _isBusy.value = false
             result.onSuccess { code ->

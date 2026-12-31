@@ -71,8 +71,14 @@ class AuctionRoomViewModel(
         }
     }
 
-    fun updateMinPlayers(newMin: Int) = runAction("Min players updated to $newMin") {
-        repository.updateMinPlayersPerTeam(roomCode, newMin)
+    fun updateFixedPlayers(newFixed: Int) = runAction("Fixed players updated to $newFixed") {
+        repository.updateFixedPlayersPerTeam(roomCode, newFixed)
+    }
+
+    fun updateStartingPurse(newPurse: Long) = runAction(
+        "Total purse updated to ₹$newPurse (base ₹${com.example.data.AuctionConstants.basePriceForPurse(newPurse)})"
+    ) {
+        repository.updateStartingPurse(roomCode, newPurse)
     }
 
     fun addPlayersBatch(rawNames: String, defaultRole: String) {
@@ -105,7 +111,7 @@ class AuctionRoomViewModel(
         repository.removePlayer(roomCode, playerId)
     }
 
-    fun addManualBidder(name: String) = runAction("Bidder added with ₹50 purse") {
+    fun addManualBidder(name: String) = runAction("Bidder added") {
         repository.addManualBidder(roomCode, name)
     }
 

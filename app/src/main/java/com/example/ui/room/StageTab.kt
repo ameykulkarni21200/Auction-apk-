@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -77,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.AuctionConstants
 import com.example.data.AuctionMath
 import com.example.data.AuctionRoom
 import com.example.data.AuctionStatus
@@ -104,7 +107,8 @@ fun StageTab(
     room: AuctionRoom,
     currentUserId: String,
     isBusy: Boolean,
-    onUpdateMinPlayers: (Int) -> Unit,
+    onUpdateFixedPlayers: (Int) -> Unit,
+    onUpdateStartingPurse: (Long) -> Unit,
     onOpenAddPlayers: () -> Unit,
     onOpenAddBidder: () -> Unit,
     onShareCode: () -> Unit,
@@ -132,7 +136,8 @@ fun StageTab(
                         room = room,
                         isHost = isHost,
                         isBusy = isBusy,
-                        onUpdateMinPlayers = onUpdateMinPlayers,
+                        onUpdateFixedPlayers = onUpdateFixedPlayers,
+                        onUpdateStartingPurse = onUpdateStartingPurse,
                         onOpenAddPlayers = onOpenAddPlayers,
                         onOpenAddBidder = onOpenAddBidder,
                         onShareCode = onShareCode,
@@ -149,7 +154,8 @@ fun StageTab(
                     val squad = room.playersOwnedBy(bidder.bidderId)
                     CompletedTeamRow(
                         bidder = bidder,
-                        minPlayers = room.minPlayersPerTeam.toInt(),
+                        fixedPlayers = room.fixedPlayersPerTeam,
+                        startingPurse = room.startingPurse,
                         squadNames = squad.map { "${it.name} (₹${it.soldPrice})" },
                     )
                 }
@@ -254,25 +260,29 @@ fun StageTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetupStageCard(
     room: AuctionRoom,
     isHost: Boolean,
     isBusy: Boolean,
-    onUpdateMinPlayers: (Int) -> Unit,
+    onUpdateFixedPlayers: (Int) -> Unit,
+    onUpdateStartingPurse: (Long) -> Unit,
     onOpenAddPlayers: () -> Unit,
     onOpenAddBidder: () -> Unit,
     onShareCode: () -> Unit,
     onStartAuction: () -> Unit,
 ) {
-    val minP = room.minPlayersPerTeam.toInt()
+    val fixedP = room.fixedPlayersPerTeam
+    val unitPrice = room.effectiveBasePrice
     val openingMax = AuctionMath.calculateMaxAllowedBid(
         amountLeft = room.startingPurse,
         playersOwned = 0,
-        minPlayersPerTeam = minP,
-        basePrice = room.basePrice,
+        fixedPlayersPerTeam = fixedP,
+        basePrice = unitPrice,
     )
     val readyToStart = room.players.isNotEmpty() && room.bidders.isNotEmpty()
+    var showCustomPurseDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Hero setup banner
@@ -316,7 +326,7 @@ private fun SetupStageCard(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = if (isHost) {
-                            "Set the minimum squad rule, add players & bidders, then launch the first player live."
+                            "Set the fixed squad size and total purse, add players & bidders, then launch the first player live."
                         } else {
                             "You're in with a ₹${room.startingPurse} purse! Waiting for ${room.auctioneerName} to start the auction."
                         },
@@ -333,13 +343,13 @@ private fun SetupStageCard(
                     ) {
                         MiniStatTile("PLAYERS", "${room.players.size}", Gold500, Modifier.weight(1f))
                         MiniStatTile("BIDDERS", "${room.bidders.size}", Emerald400, Modifier.weight(1f))
-                        MiniStatTile("MIN SQUAD", "$minP", Color(0xFF38BDF8), Modifier.weight(1f))
+                        MiniStatTile("FIXED SQUAD", "$fixedP", Color(0xFF38BDF8), Modifier.weight(1f))
                     }
                 }
             }
         }
 
-        // Rules & Min Players card
+        // Rules & Fixed Players / Purse card
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = StadiumNavy850,
@@ -358,7 +368,7 @@ private fun SetupStageCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Starting Purse", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Total Purse", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("₹${room.startingPurse} / bidder", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -366,8 +376,8 @@ private fun SetupStageCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Base Price", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("₹${room.basePrice} / player", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Base Price (Purse ÷ 50)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹$unitPrice / player", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
@@ -391,19 +401,19 @@ private fun SetupStageCard(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
-                                text = "Min players / team",
+                                text = "Fixed players / team",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { if (minP > 1) onUpdateMinPlayers(minP - 1) },
-                                    enabled = !isBusy && minP > 1,
+                                    onClick = { if (fixedP > 1) onUpdateFixedPlayers(fixedP - 1) },
+                                    enabled = !isBusy && fixedP > 1,
                                 ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease min players", tint = Gold500)
+                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease fixed players", tint = Gold500)
                                 }
                                 Text(
-                                    text = "$minP",
+                                    text = "$fixedP",
                                     fontFamily = MonoFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 18.sp,
@@ -411,16 +421,121 @@ private fun SetupStageCard(
                                     modifier = Modifier.padding(horizontal = 8.dp),
                                 )
                                 IconButton(
-                                    onClick = { if (minP < 25) onUpdateMinPlayers(minP + 1) },
-                                    enabled = !isBusy && minP < 25,
+                                    onClick = { if (fixedP < 25) onUpdateFixedPlayers(fixedP + 1) },
+                                    enabled = !isBusy && fixedP < 25,
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Increase min players", tint = Gold500)
+                                    Icon(Icons.Rounded.Add, contentDescription = "Increase fixed players", tint = Gold500)
                                 }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StadiumNavy900,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "Total auction purse (multiples of ₹50)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                AuctionConstants.PURSE_PRESETS.forEach { preset ->
+                                    FilterChip(
+                                        selected = room.startingPurse == preset,
+                                        onClick = { if (room.startingPurse != preset) onUpdateStartingPurse(preset) },
+                                        enabled = !isBusy,
+                                        label = { Text("₹$preset", fontFamily = MonoFont, fontSize = 11.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Gold500,
+                                            selectedLabelColor = Color(0xFF1A1200),
+                                        ),
+                                    )
+                                }
+                                FilterChip(
+                                    selected = room.startingPurse !in AuctionConstants.PURSE_PRESETS,
+                                    onClick = { showCustomPurseDialog = true },
+                                    enabled = !isBusy,
+                                    label = {
+                                        Text(
+                                            if (room.startingPurse !in AuctionConstants.PURSE_PRESETS) "₹${room.startingPurse}" else "Custom",
+                                            fontFamily = MonoFont,
+                                            fontSize = 11.sp,
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Gold500,
+                                        selectedLabelColor = Color(0xFF1A1200),
+                                    ),
+                                )
                             }
                         }
                     }
                 }
             }
+        }
+
+        if (showCustomPurseDialog) {
+            var inputText by remember { mutableStateOf(room.startingPurse.toString()) }
+            val parsed = inputText.toLongOrNull() ?: 0L
+            val valid = AuctionConstants.isValidStartingPurse(parsed)
+            AlertDialog(
+                onDismissRequest = { showCustomPurseDialog = false },
+                containerColor = StadiumNavy900,
+                title = {
+                    Text(
+                        text = "SET TOTAL PURSE",
+                        fontFamily = DisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { raw -> inputText = raw.filter { it.isDigit() }.take(7) },
+                            label = { Text("Total purse (₹)") },
+                            isError = inputText.isNotBlank() && !valid,
+                            supportingText = {
+                                Text(
+                                    if (valid) "Base price & step: ₹${AuctionConstants.basePriceForPurse(parsed)}"
+                                    else "Multiple of 50 between ₹50 and ₹50,00,000"
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCustomPurseDialog = false }) { Text("Cancel") }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onUpdateStartingPurse(parsed)
+                            showCustomPurseDialog = false
+                        },
+                        enabled = valid && !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Gold500,
+                            contentColor = Color(0xFF1A1200),
+                        ),
+                    ) {
+                        Text("Apply")
+                    }
+                },
+            )
         }
 
         if (isHost) {
@@ -522,7 +637,7 @@ private fun LiveSpotlightCard(room: AuctionRoom) {
                 ) {
                     StatusBadge(label = "● ON THE BLOCK", color = Coral400)
                     StatusBadge(label = room.activePlayerRole.ifBlank { "PLAYER" }, color = Color(0xFF38BDF8))
-                    StatusBadge(label = "BASE ₹${room.basePrice}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    StatusBadge(label = "BASE ₹${room.effectiveBasePrice}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -547,7 +662,7 @@ private fun LiveSpotlightCard(room: AuctionRoom) {
                 )
 
                 AnimatedContent(
-                    targetState = if (hasLeader) "₹${room.currentBid}" else "₹${room.basePrice}",
+                    targetState = if (hasLeader) "₹${room.currentBid}" else "₹${room.effectiveBasePrice}",
                     transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.86f)) togetherWith fadeOut() },
                     label = "live_bid_value",
                 ) { label ->
@@ -595,7 +710,7 @@ private fun LiveSpotlightCard(room: AuctionRoom) {
                     }
                 } else {
                     Text(
-                        text = "Waiting for the first ₹${room.basePrice} bid...",
+                        text = "Waiting for the first ₹${room.effectiveBasePrice} bid...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -616,20 +731,22 @@ private fun BidderActionPanel(
     val haptic = LocalHapticFeedback.current
     val hasLeader = room.highestBidderId.isNotBlank()
     val isLeading = room.highestBidderId == bidder.bidderId
+    val unit = room.effectiveBasePrice
+    val fixedPlayers = room.fixedPlayersPerTeam
     val breakdown = AuctionMath.getBreakdown(
         bidder = bidder,
-        minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+        fixedPlayersPerTeam = fixedPlayers,
         currentBid = room.currentBid,
         hasHighestBidder = hasLeader,
-        basePrice = room.basePrice,
+        basePrice = unit,
     )
-    var customInput by remember(room.activePlayerId, room.currentBid) {
+    var customInput by remember(room.activePlayerId, room.currentBid, unit) {
         mutableStateOf(breakdown.minNextBid.coerceAtMost(breakdown.maxAllowedBid.coerceAtLeast(0L)).toString())
     }
 
-    val quickAmounts = remember(breakdown.minNextBid, breakdown.maxAllowedBid, hasLeader, room.currentBid) {
-        val base = if (!hasLeader) listOf(1L, 2L, 5L, 10L)
-        else listOf(room.currentBid + 1L, room.currentBid + 2L, room.currentBid + 5L)
+    val quickAmounts = remember(breakdown.minNextBid, breakdown.maxAllowedBid, hasLeader, room.currentBid, unit) {
+        val base = if (!hasLeader) listOf(unit, unit * 2L, unit * 5L, unit * 10L)
+        else listOf(room.currentBid + unit, room.currentBid + unit * 2L, room.currentBid + unit * 5L)
         (base + breakdown.maxAllowedBid)
             .filter { it >= breakdown.minNextBid && it <= breakdown.maxAllowedBid }
             .distinct()
@@ -637,7 +754,11 @@ private fun BidderActionPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MaxBidBreakdownCard(breakdown = breakdown, isLeading = isLeading)
+        MaxBidBreakdownCard(
+            breakdown = breakdown,
+            isLeading = isLeading,
+            startingPurse = room.startingPurse,
+        )
 
         if (!isLeading && breakdown.canAffordNextBid) {
             Surface(
@@ -696,7 +817,7 @@ private fun BidderActionPanel(
                     ) {
                         OutlinedTextField(
                             value = customInput,
-                            onValueChange = { raw -> customInput = raw.filter { it.isDigit() }.take(3) },
+                            onValueChange = { raw -> customInput = raw.filter { it.isDigit() }.take(7) },
                             label = { Text("Custom ₹") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
@@ -706,10 +827,10 @@ private fun BidderActionPanel(
                         val customError = AuctionMath.validateBid(
                             bidAmount = parsedCustom,
                             bidder = bidder,
-                            minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+                            fixedPlayersPerTeam = fixedPlayers,
                             currentBid = room.currentBid,
                             highestBidderId = room.highestBidderId,
-                            basePrice = room.basePrice,
+                            basePrice = unit,
                         )
                         Button(
                             onClick = {
@@ -731,6 +852,21 @@ private fun BidderActionPanel(
                     }
                 }
             }
+        } else if (!isLeading && breakdown.isSquadFull) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Emerald500.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, Emerald400.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Your squad is full (${breakdown.playersOwned}/${breakdown.fixedPlayersPerTeam} players). No further bidding allowed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Emerald400,
+                    modifier = Modifier.padding(14.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
         } else if (!isLeading) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -739,7 +875,7 @@ private fun BidderActionPanel(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "You cannot bid higher (max allowed ₹${breakdown.maxAllowedBid} after reserving ₹${breakdown.reservedForMinSquad} for ${breakdown.stillNeededAfterWin} remaining min player${if (breakdown.stillNeededAfterWin == 1) "" else "s"}).",
+                    text = "You cannot bid higher (max allowed ₹${breakdown.maxAllowedBid} after reserving ₹${breakdown.reservedForSquad} for ${breakdown.stillNeededAfterWin} more player${if (breakdown.stillNeededAfterWin == 1) "" else "s"} × ₹${breakdown.basePrice}).",
                     style = MaterialTheme.typography.bodySmall,
                     color = Coral400,
                     modifier = Modifier.padding(14.dp),
@@ -760,7 +896,9 @@ private fun AuctioneerGavelCard(
     onUndoBid: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    var increment by remember { mutableLongStateOf(1L) }
+    val unit = room.effectiveBasePrice
+    val fixedPlayers = room.fixedPlayersPerTeam
+    var stepMultiplier by remember { mutableLongStateOf(1L) }
     val hasLeader = room.highestBidderId.isNotBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -838,10 +976,11 @@ private fun AuctioneerGavelCard(
                         letterSpacing = 1.sp,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(1L, 2L, 5L).forEach { step ->
+                        listOf(1L, 2L, 5L).forEach { mult ->
+                            val step = mult * unit
                             FilterChip(
-                                selected = increment == step,
-                                onClick = { increment = step },
+                                selected = stepMultiplier == mult,
+                                onClick = { stepMultiplier = mult },
                                 label = { Text("+$step", fontFamily = MonoFont, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = Gold500,
@@ -859,13 +998,13 @@ private fun AuctioneerGavelCard(
                         val isLeader = room.highestBidderId == bidder.bidderId
                         val breakdown = AuctionMath.getBreakdown(
                             bidder = bidder,
-                            minPlayersPerTeam = room.minPlayersPerTeam.toInt(),
+                            fixedPlayersPerTeam = fixedPlayers,
                             currentBid = room.currentBid,
                             hasHighestBidder = hasLeader,
-                            basePrice = room.basePrice,
+                            basePrice = unit,
                         )
-                        val proposedBid = if (!hasLeader) room.basePrice else room.currentBid + increment
-                        val canTap = !isLeader && !isBusy && proposedBid <= breakdown.maxAllowedBid
+                        val proposedBid = if (!hasLeader) unit else room.currentBid + (stepMultiplier * unit)
+                        val canTap = !isLeader && !isBusy && !breakdown.isSquadFull && proposedBid <= breakdown.maxAllowedBid
 
                         val bgColor by animateColorAsState(
                             targetValue = if (isLeader) Gold500.copy(alpha = 0.16f) else StadiumNavy900,
@@ -916,15 +1055,24 @@ private fun AuctioneerGavelCard(
                                         }
                                     }
                                     Text(
-                                        text = "Left ₹${bidder.amountLeft} • Squad ${bidder.playersOwned}/${room.minPlayersPerTeam} • Max ₹${breakdown.maxAllowedBid}",
+                                        text = if (breakdown.isSquadFull) {
+                                            "Left ₹${bidder.amountLeft} • Squad ${bidder.playersOwned}/$fixedPlayers • FULL"
+                                        } else {
+                                            "Left ₹${bidder.amountLeft} • Squad ${bidder.playersOwned}/$fixedPlayers • Max ₹${breakdown.maxAllowedBid}"
+                                        },
                                         fontFamily = MonoFont,
                                         fontSize = 11.sp,
-                                        color = if (breakdown.canAffordNextBid || isLeader) MaterialTheme.colorScheme.onSurfaceVariant else Coral400,
+                                        color = when {
+                                            breakdown.isSquadFull -> Emerald400
+                                            breakdown.canAffordNextBid || isLeader -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            else -> Coral400
+                                        },
                                     )
                                 }
 
                                 when {
                                     isLeader -> StatusBadge(label = "LEAD", color = Gold500)
+                                    breakdown.isSquadFull -> StatusBadge(label = "FULL", color = Emerald400)
                                     canTap -> {
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -1155,14 +1303,15 @@ private fun CompletedStageBanner(room: AuctionRoom) {
 @Composable
 private fun CompletedTeamRow(
     bidder: BidderEntry,
-    minPlayers: Int,
+    fixedPlayers: Int,
+    startingPurse: Long,
     squadNames: List<String>,
 ) {
-    val met = bidder.playersOwned >= minPlayers
+    val full = bidder.playersOwned >= fixedPlayers
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = StadiumNavy850,
-        border = BorderStroke(1.dp, if (met) Emerald400.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, if (full) Emerald400.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -1172,10 +1321,10 @@ private fun CompletedTeamRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(bidder.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                        if (met) Icon(Icons.Rounded.CheckCircle, contentDescription = "Min squad met", tint = Emerald400, modifier = Modifier.size(16.dp))
+                        if (full) Icon(Icons.Rounded.CheckCircle, contentDescription = "Squad full", tint = Emerald400, modifier = Modifier.size(16.dp))
                     }
                     Text(
-                        text = "${bidder.playersOwned}/$minPlayers players • Left ₹${bidder.amountLeft}",
+                        text = "${bidder.playersOwned}/$fixedPlayers players • Left ₹${bidder.amountLeft}",
                         fontFamily = MonoFont,
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1184,7 +1333,7 @@ private fun CompletedTeamRow(
                 Text("₹${bidder.amountSpent}", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = Gold500)
             }
             Spacer(modifier = Modifier.height(8.dp))
-            PurseBar(amountLeft = bidder.amountLeft)
+            PurseBar(amountLeft = bidder.amountLeft, startingPurse = startingPurse)
             if (squadNames.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(

@@ -114,7 +114,7 @@ fun AuctionRoomScreen(
     fun shareRoomCode(room: AuctionRoom) {
         val text = "Join my BidArena auction \"${room.title}\"!\n" +
             "Room Code: ${room.roomCode}\n" +
-            "Rules: ₹${room.startingPurse} purse • ₹${room.basePrice} base price • Min ${room.minPlayersPerTeam} players/team"
+            "Rules: ₹${room.startingPurse} purse • ₹${room.effectiveBasePrice} base price • Fixed ${room.fixedPlayersPerTeam} players/team"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
@@ -257,7 +257,7 @@ fun AuctionRoomScreen(
                             }
                             StatusBadge(label = statusText, color = statusColor)
                             Text(
-                                text = "Min ${currentRoom.minPlayersPerTeam} • ₹${currentRoom.startingPurse} purse",
+                                text = "Fixed ${currentRoom.fixedPlayersPerTeam} • ₹${currentRoom.startingPurse}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 11.sp,
@@ -334,7 +334,8 @@ fun AuctionRoomScreen(
                                 room = room,
                                 currentUserId = viewModel.currentUserId,
                                 isBusy = isBusy,
-                                onUpdateMinPlayers = viewModel::updateMinPlayers,
+                                onUpdateFixedPlayers = viewModel::updateFixedPlayers,
+                                onUpdateStartingPurse = viewModel::updateStartingPurse,
                                 onOpenAddPlayers = { showAddPlayersDialog = true },
                                 onOpenAddBidder = { showAddBidderDialog = true },
                                 onShareCode = { shareRoomCode(room) },
@@ -373,6 +374,7 @@ fun AuctionRoomScreen(
 
     if (showAddPlayersDialog) {
         AddPlayersDialog(
+            basePrice = currentRoom?.effectiveBasePrice ?: 1L,
             isBusy = isBusy,
             onDismiss = { showAddPlayersDialog = false },
             onAdd = { names, role ->
@@ -384,6 +386,7 @@ fun AuctionRoomScreen(
 
     if (showAddBidderDialog) {
         AddBidderDialog(
+            startingPurse = currentRoom?.startingPurse ?: 50L,
             isBusy = isBusy,
             onDismiss = { showAddBidderDialog = false },
             onAdd = { name ->
