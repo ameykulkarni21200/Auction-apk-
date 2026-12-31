@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -136,3 +136,17 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish latest APK release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk BidArena.apk
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest BidArena.apk --clobber
+          else
+            gh release create latest BidArena.apk \
+              --title "BidArena Latest APK" \
+              --notes "Latest BidArena Android APK"
+          fi
