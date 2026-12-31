@@ -110,7 +110,7 @@ object AuctionMath {
 
     fun bidIncrements(basePrice: Long): List<Long> {
         val unit = basePrice.coerceAtLeast(1L)
-        return listOf(unit, unit * 2L, unit * 5L)
+        return listOf(unit)
     }
 
     fun calculateMaxAllowedBid(
@@ -192,8 +192,12 @@ object AuctionMath {
             val reserve = needAfter * unit
             return "Max allowed is ₹$maxAllowed (must keep ₹$reserve for $needAfter more player${if (needAfter == 1) "" else "s"} × ₹$unit)"
         }
-        if (bidAmount < minNext) {
-            return "Bid must be at least ₹$minNext"
+        if (bidAmount != minNext) {
+            return if (highestBidderId.isBlank() || currentBid <= 0L) {
+                "Opening bid must be exactly ₹$minNext"
+            } else {
+                "Bid must be exactly ₹$minNext (+₹$unit increment)"
+            }
         }
         return null
     }

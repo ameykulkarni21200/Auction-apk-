@@ -128,8 +128,7 @@ service cloud.firestore {
              d.highestBidderId == request.auth.uid &&
              d.highestBidderUserId == request.auth.uid &&
              d.highestBidderName == prev.bidders[request.auth.uid].name &&
-             d.currentBid > prev.currentBid &&
-             d.currentBid >= prev.basePrice &&
+             d.currentBid == (prev.highestBidderId == '' ? prev.basePrice : prev.currentBid + prev.basePrice) &&
              d.currentBid <= maxAllowedBidForBidder(
                prev.bidders[request.auth.uid].amountLeft,
                prev.bidders[request.auth.uid].playersOwned,

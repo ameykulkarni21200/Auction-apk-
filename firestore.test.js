@@ -265,7 +265,7 @@ test("Server-side max-bid formula enforced strictly on live friend bids", async 
         activePlayerId: "p_1",
         activePlayerName: "Rohit S",
         activePlayerRole: "Opener",
-        currentBid: 2,
+        currentBid: 7,
         highestBidderId: BOB_UID,
         highestBidderName: "Bob",
         highestBidderUserId: BOB_UID,
@@ -283,7 +283,7 @@ test("Server-side max-bid formula enforced strictly on live friend bids", async 
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const docRefAlice = aliceDb.collection("auctions").doc(ROOM_CODE);
 
-  // Alice tries to bid 9 Rs (exceeds max allowed 8 Rs because she needs 2 Rs reserved!)
+  // Alice tries to jump from 7 -> 9 Rs (exceeds both +1 step and max allowed 8 Rs!)
   await assertFails(
     docRefAlice.update({
       currentBid: 9,
@@ -300,18 +300,18 @@ test("Server-side max-bid formula enforced strictly on live friend bids", async 
   // Bob tries to outbid himself (currently leading)
   await assertFails(
     bobDb.collection("auctions").doc(ROOM_CODE).update({
-      currentBid: 3,
+      currentBid: 8,
       highestBidderId: BOB_UID,
       highestBidderName: "Bob",
       highestBidderUserId: BOB_UID,
       bidCount: 2,
-      recentBids: [{ bidderName: "Bob", amount: 3, playerId: "p_1" }],
-      lastEventText: "Bob bid Rs 3",
+      recentBids: [{ bidderName: "Bob", amount: 8, playerId: "p_1" }],
+      lastEventText: "Bob bid Rs 8",
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Alice bids exactly 8 Rs (her max allowed) -> SUCCEEDS!
+  // Alice bids exactly 8 Rs (+1 increment and her max allowed) -> SUCCEEDS!
   await assertSucceeds(
     docRefAlice.update({
       currentBid: 8,
@@ -415,7 +415,7 @@ test("Custom scaled purse (500 -> base 10) enforces exact purse on join, lock on
         activePlayerId: "p_2",
         activePlayerName: "Shubman G",
         activePlayerRole: "Batsman",
-        currentBid: 20,
+        currentBid: 90,
         highestBidderId: BOB_UID,
         highestBidderName: "Bob",
         highestBidderUserId: BOB_UID,
@@ -429,21 +429,35 @@ test("Custom scaled purse (500 -> base 10) enforces exact purse on join, lock on
     );
   });
 
-  // 101 denied (must reserve 2 * 10 = 20)
+  // Jumping more than +10 (90 -> 110) denied
   await assertFails(
     aliceDb.collection("auctions").doc(ROOM_CODE).update({
-      currentBid: 101,
+      currentBid: 110,
       highestBidderId: ALICE_UID,
       highestBidderName: "Alice",
       highestBidderUserId: ALICE_UID,
       bidCount: 2,
-      recentBids: [{ bidderName: "Alice", amount: 101, playerId: "p_2" }],
-      lastEventText: "Alice bid Rs 101",
+      recentBids: [{ bidderName: "Alice", amount: 110, playerId: "p_2" }],
+      lastEventText: "Alice bid Rs 110",
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // 100 allowed
+  // Wrong increment (90 -> 95) denied
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 95,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      bidCount: 2,
+      recentBids: [{ bidderName: "Alice", amount: 95, playerId: "p_2" }],
+      lastEventText: "Alice bid Rs 95",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Exact +10 step to max allowed (90 -> 100) allowed
   await assertSucceeds(
     aliceDb.collection("auctions").doc(ROOM_CODE).update({
       currentBid: 100,

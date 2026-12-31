@@ -740,19 +740,6 @@ private fun BidderActionPanel(
         hasHighestBidder = hasLeader,
         basePrice = unit,
     )
-    var customInput by remember(room.activePlayerId, room.currentBid, unit) {
-        mutableStateOf(breakdown.minNextBid.coerceAtMost(breakdown.maxAllowedBid.coerceAtLeast(0L)).toString())
-    }
-
-    val quickAmounts = remember(breakdown.minNextBid, breakdown.maxAllowedBid, hasLeader, room.currentBid, unit) {
-        val base = if (!hasLeader) listOf(unit, unit * 2L, unit * 5L, unit * 10L)
-        else listOf(room.currentBid + unit, room.currentBid + unit * 2L, room.currentBid + unit * 5L)
-        (base + breakdown.maxAllowedBid)
-            .filter { it >= breakdown.minNextBid && it <= breakdown.maxAllowedBid }
-            .distinct()
-            .sorted()
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MaxBidBreakdownCard(
             breakdown = breakdown,
@@ -768,88 +755,61 @@ private fun BidderActionPanel(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = "QUICK BID PADDLE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 1.sp,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        quickAmounts.forEach { amt ->
-                            val isMax = amt == breakdown.maxAllowedBid
-                            Button(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onPlaceBid(amt)
-                                },
-                                enabled = !isBusy,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isMax) Emerald500 else Gold500,
-                                    contentColor = if (isMax) Color(0xFF022015) else Color(0xFF1A1200),
-                                ),
-                                modifier = Modifier
-                                    .height(50.dp)
-                                    .testTag(if (isMax) "bid_max_button" else "bid_amount_$amt"),
-                            ) {
-                                Text(
-                                    text = if (isMax) "MAX ₹$amt" else "₹$amt",
-                                    fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        OutlinedTextField(
-                            value = customInput,
-                            onValueChange = { raw -> customInput = raw.filter { it.isDigit() }.take(7) },
-                            label = { Text("Custom ₹") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
+                        Text(
+                            text = if (hasLeader) "NEXT FIXED BID" else "OPENING BID",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            letterSpacing = 1.sp,
                         )
-                        val parsedCustom = customInput.toLongOrNull() ?: 0L
-                        val customError = AuctionMath.validateBid(
-                            bidAmount = parsedCustom,
-                            bidder = bidder,
-                            fixedPlayersPerTeam = fixedPlayers,
-                            currentBid = room.currentBid,
-                            highestBidderId = room.highestBidderId,
-                            basePrice = unit,
+                        StatusBadge(
+                            label = if (hasLeader) "+₹$unit STEP" else "BASE ₹$unit",
+                            color = Gold500,
                         )
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onPlaceBid(parsedCustom)
-                            },
-                            enabled = !isBusy && customError == null,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Gold500,
-                                contentColor = Color(0xFF1A1200),
-                            ),
-                            modifier = Modifier
-                                .height(54.dp)
-                                .testTag("custom_bid_button"),
-                        ) {
-                            Text("BID")
-                        }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onPlaceBid(breakdown.minNextBid)
+                        },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Gold500,
+                            contentColor = Color(0xFF1A1200),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("bid_next_button"),
+                    ) {
+                        Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "BID ₹${breakdown.minNextBid}",
+                            fontFamily = MonoFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (hasLeader) {
+                            "Fixed increment: +₹$unit per bid (Purse ÷ 50)."
+                        } else {
+                            "Opening bid starts at ₹$unit (Purse ÷ 50)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         } else if (!isLeading && breakdown.isSquadFull) {
@@ -898,7 +858,6 @@ private fun AuctioneerGavelCard(
     val haptic = LocalHapticFeedback.current
     val unit = room.effectiveBasePrice
     val fixedPlayers = room.fixedPlayersPerTeam
-    var stepMultiplier by remember { mutableLongStateOf(1L) }
     val hasLeader = room.highestBidderId.isNotBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -975,20 +934,7 @@ private fun AuctioneerGavelCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         letterSpacing = 1.sp,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(1L, 2L, 5L).forEach { mult ->
-                            val step = mult * unit
-                            FilterChip(
-                                selected = stepMultiplier == mult,
-                                onClick = { stepMultiplier = mult },
-                                label = { Text("+$step", fontFamily = MonoFont, fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Gold500,
-                                    selectedLabelColor = Color(0xFF1A1200),
-                                ),
-                            )
-                        }
-                    }
+                    StatusBadge(label = "+₹$unit STEP", color = Gold500)
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1003,7 +949,7 @@ private fun AuctioneerGavelCard(
                             hasHighestBidder = hasLeader,
                             basePrice = unit,
                         )
-                        val proposedBid = if (!hasLeader) unit else room.currentBid + (stepMultiplier * unit)
+                        val proposedBid = if (!hasLeader) unit else room.currentBid + unit
                         val canTap = !isLeader && !isBusy && !breakdown.isSquadFull && proposedBid <= breakdown.maxAllowedBid
 
                         val bgColor by animateColorAsState(

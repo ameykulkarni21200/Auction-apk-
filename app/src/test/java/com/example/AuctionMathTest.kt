@@ -53,18 +53,28 @@ class AuctionMathTest {
         assertEquals(2L, AuctionConstants.basePriceForPurse(100L))
         assertEquals(10L, AuctionConstants.basePriceForPurse(500L))
         assertEquals(100_000L, AuctionConstants.basePriceForPurse(5_000_000L))
-        assertEquals(listOf(10L, 20L, 50L), AuctionMath.bidIncrements(10L))
+        assertEquals(listOf(10L), AuctionMath.bidIncrements(10L))
     }
 
     @Test
-    fun validateBidBlocksFullSquadOverMaxSelfOutbidAndTooLow() {
+    fun validateBidBlocksFullSquadOverMaxSelfOutbidAndWrongIncrement() {
         val alice = BidderEntry(bidderId = "alice", name = "Alice", amountLeft = 10L, playersOwned = 2L)
-        assertNull(AuctionMath.validateBid(8L, alice, fixedPlayersPerTeam = 5, currentBid = 2L, highestBidderId = "bob", basePrice = 1L))
-        assertNotNull(AuctionMath.validateBid(9L, alice, fixedPlayersPerTeam = 5, currentBid = 2L, highestBidderId = "bob", basePrice = 1L))
-        assertNotNull(AuctionMath.validateBid(11L, alice, fixedPlayersPerTeam = 5, currentBid = 2L, highestBidderId = "bob", basePrice = 1L))
+        // Strict +1 increment: against Bob's 2 Rs bid, only 3 Rs is allowed
+        assertNull(AuctionMath.validateBid(3L, alice, fixedPlayersPerTeam = 5, currentBid = 2L, highestBidderId = "bob", basePrice = 1L))
+        // Jumping more than +1 Rs rejected (even though maxAllowed is 8 Rs)
+        assertNotNull(AuctionMath.validateBid(4L, alice, fixedPlayersPerTeam = 5, currentBid = 2L, highestBidderId = "bob", basePrice = 1L))
+        assertNotNull(AuctionMath.validateBid(8L, alice, fixedPlayersPerTeam = 5, currentBid = 2L, highestBidderId = "bob", basePrice = 1L))
+        // At currentBid = 7 Rs, raising by +1 to exact max (8 Rs) succeeds
+        assertNull(AuctionMath.validateBid(8L, alice, fixedPlayersPerTeam = 5, currentBid = 7L, highestBidderId = "bob", basePrice = 1L))
+        // At currentBid = 8 Rs, raising to 9 Rs rejected (must reserve 2 Rs)
+        assertNotNull(AuctionMath.validateBid(9L, alice, fixedPlayersPerTeam = 5, currentBid = 8L, highestBidderId = "bob", basePrice = 1L))
+        assertNotNull(AuctionMath.validateBid(11L, alice, fixedPlayersPerTeam = 5, currentBid = 8L, highestBidderId = "bob", basePrice = 1L))
+        // Cannot outbid self or match current bid
         assertNotNull(AuctionMath.validateBid(5L, alice, fixedPlayersPerTeam = 5, currentBid = 4L, highestBidderId = "alice", basePrice = 1L))
         assertNotNull(AuctionMath.validateBid(4L, alice, fixedPlayersPerTeam = 5, currentBid = 4L, highestBidderId = "bob", basePrice = 1L))
+        // Opening bid must be exactly 1 Rs
         assertNull(AuctionMath.validateBid(1L, alice, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 1L))
+        assertNotNull(AuctionMath.validateBid(2L, alice, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 1L))
 
         // Full squad cannot bid at all even with money left
         val fullTeam = BidderEntry(bidderId = "carol", name = "Carol", amountLeft = 12L, playersOwned = 5L)
@@ -76,19 +86,21 @@ class AuctionMathTest {
     }
 
     @Test
-    fun validateBidEnforcesScaledOpeningAndStepForCustomPurse() {
+    fun validateBidEnforcesScaledOpeningAndExactSingleStepForCustomPurse() {
         // 500 Rs purse -> base/scale = 10 Rs
         val raj = BidderEntry(bidderId = "raj", name = "Raj", amountLeft = 120L, playersOwned = 2L)
         // Fixed 5, owned 2 -> reserve (5 - 3) * 10 = 20 -> max allowed 100
         assertEquals(100L, AuctionMath.calculateMaxAllowedBid(120L, 2, 5, 10L))
-        // Opening bid below basePrice (10) rejected
+        // Opening bid must be exactly basePrice (10)
         assertNotNull(AuctionMath.validateBid(5L, raj, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 10L))
         assertNull(AuctionMath.validateBid(10L, raj, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 10L))
-        // Min step above currentBid (20) is +10 -> 30
+        assertNotNull(AuctionMath.validateBid(20L, raj, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 10L))
+        // Exact single step above currentBid (20) is +10 -> 30 (25 and 40 both rejected)
         assertNotNull(AuctionMath.validateBid(25L, raj, fixedPlayersPerTeam = 5, currentBid = 20L, highestBidderId = "bob", basePrice = 10L))
         assertNull(AuctionMath.validateBid(30L, raj, fixedPlayersPerTeam = 5, currentBid = 20L, highestBidderId = "bob", basePrice = 10L))
-        // Max allowed (100) allowed; 101 rejected
-        assertNull(AuctionMath.validateBid(100L, raj, fixedPlayersPerTeam = 5, currentBid = 20L, highestBidderId = "bob", basePrice = 10L))
-        assertNotNull(AuctionMath.validateBid(101L, raj, fixedPlayersPerTeam = 5, currentBid = 20L, highestBidderId = "bob", basePrice = 10L))
+        assertNotNull(AuctionMath.validateBid(40L, raj, fixedPlayersPerTeam = 5, currentBid = 20L, highestBidderId = "bob", basePrice = 10L))
+        // Raising from 90 to exact max allowed (100) succeeds; raising from 100 to 110 rejected
+        assertNull(AuctionMath.validateBid(100L, raj, fixedPlayersPerTeam = 5, currentBid = 90L, highestBidderId = "bob", basePrice = 10L))
+        assertNotNull(AuctionMath.validateBid(110L, raj, fixedPlayersPerTeam = 5, currentBid = 100L, highestBidderId = "bob", basePrice = 10L))
     }
 }
