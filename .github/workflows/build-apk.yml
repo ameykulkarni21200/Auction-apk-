@@ -52,11 +52,10 @@ jobs:
             echo "::warning::sdkmanager not found under $SDK_ROOT/cmdline-tools; relying on pre-installed SDK."
           fi
 
-          echo "Pre-installed platforms:"
-          ls -1 "$SDK_ROOT/platforms" || true
-
-      - name: Set up Gradle cache
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Ensure debug keystore exists
         shell: bash
@@ -90,25 +89,40 @@ jobs:
             echo "- **SHA-256:** \`${SHA256:-unavailable}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify required build files
+      - name: Prepare config files
         shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing; Google Sign-In and Firestore will not work in this build."
+
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
           fi
-          test -f gradlew
-          test -f gradle/wrapper/gradle-wrapper.jar
-          chmod +x gradlew
+
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json! Copy app/google-services.json into your repo OR add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON."
+            exit 1
+          fi
+
+          echo "Checking Gradle wrapper presence:"
+          ls -la gradlew gradle/wrapper/ 2>&1 || true
 
       - name: Build Debug APK
         shell: bash
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3584m -Dorg.gradle.workers.max=2"
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          else
+            echo "Gradle wrapper missing from repo; using Gradle 9.3.1 installed by setup-gradle."
+            gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          fi
 
       - name: Verify APK output
         shell: bash
