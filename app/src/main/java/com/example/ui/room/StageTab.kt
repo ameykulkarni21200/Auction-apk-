@@ -112,6 +112,7 @@ fun StageTab(
     isBusy: Boolean,
     onUpdateFixedPlayers: (Int) -> Unit,
     onUpdateStartingPurse: (Long) -> Unit,
+    onUpdateBasePrice: (Long) -> Unit,
     onUpdateBidIncrement: (Long) -> Unit,
     onPassCounterBid: () -> Unit,
     onOpenAddPlayers: () -> Unit,
@@ -143,6 +144,7 @@ fun StageTab(
                         isBusy = isBusy,
                         onUpdateFixedPlayers = onUpdateFixedPlayers,
                         onUpdateStartingPurse = onUpdateStartingPurse,
+                        onUpdateBasePrice = onUpdateBasePrice,
                         onUpdateBidIncrement = onUpdateBidIncrement,
                         onOpenAddPlayers = onOpenAddPlayers,
                         onOpenAddBidder = onOpenAddBidder,
@@ -277,6 +279,7 @@ private fun SetupStageCard(
     isBusy: Boolean,
     onUpdateFixedPlayers: (Int) -> Unit,
     onUpdateStartingPurse: (Long) -> Unit,
+    onUpdateBasePrice: (Long) -> Unit,
     onUpdateBidIncrement: (Long) -> Unit,
     onOpenAddPlayers: () -> Unit,
     onOpenAddBidder: () -> Unit,
@@ -285,6 +288,9 @@ private fun SetupStageCard(
 ) {
     val fixedP = room.fixedPlayersPerTeam
     val unitPrice = room.effectiveBasePrice
+    val defaultBase = AuctionConstants.basePriceForPurse(room.startingPurse)
+    val maxBase = AuctionConstants.maxBasePriceFor(room.startingPurse, fixedP)
+    val basePresets = AuctionMath.basePricePresets(room.startingPurse, fixedP)
     val bidStep = room.effectiveBidIncrement
     val incrementPresets = AuctionMath.incrementPresets(unitPrice, room.startingPurse)
     val openingMax = AuctionMath.calculateMaxAllowedBid(
@@ -295,6 +301,7 @@ private fun SetupStageCard(
     )
     val readyToStart = room.players.isNotEmpty() && room.bidders.isNotEmpty()
     var showCustomPurseDialog by remember { mutableStateOf(false) }
+    var showCustomBaseDialog by remember { mutableStateOf(false) }
     var showCustomIncrementDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -389,7 +396,11 @@ private fun SetupStageCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Base Price (Purse ÷ 50)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = if (unitPrice == defaultBase) "Base Price (default Purse ÷ 50)" else "Base Price (custom, locked live)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text("₹$unitPrice / player", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -508,6 +519,56 @@ private fun SetupStageCard(
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                             Text(
+                                text = "Common base price (setup only — locked once live)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                basePresets.forEach { preset ->
+                                    FilterChip(
+                                        selected = unitPrice == preset,
+                                        onClick = { if (unitPrice != preset) onUpdateBasePrice(preset) },
+                                        enabled = !isBusy,
+                                        label = { Text("₹$preset", fontFamily = MonoFont, fontSize = 11.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Gold500,
+                                            selectedLabelColor = Color(0xFF1A1200),
+                                        ),
+                                    )
+                                }
+                                FilterChip(
+                                    selected = unitPrice !in basePresets,
+                                    onClick = { showCustomBaseDialog = true },
+                                    enabled = !isBusy,
+                                    label = {
+                                        Text(
+                                            if (unitPrice !in basePresets) "₹$unitPrice" else "Custom",
+                                            fontFamily = MonoFont,
+                                            fontSize = 11.sp,
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Gold500,
+                                        selectedLabelColor = Color(0xFF1A1200),
+                                    ),
+                                    modifier = Modifier.testTag("custom_base_price_chip"),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StadiumNavy900,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
                                 text = "Bid increment per raise (adjustable live)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -550,6 +611,73 @@ private fun SetupStageCard(
                     }
                 }
             }
+        }
+
+        if (showCustomBaseDialog) {
+            var inputText by remember(unitPrice) { mutableStateOf(unitPrice.toString()) }
+            val parsed = inputText.toLongOrNull() ?: 0L
+            val valid = AuctionConstants.isValidBasePrice(parsed, room.startingPurse, fixedP)
+            val previewOpeningMax = if (valid) {
+                AuctionMath.calculateMaxAllowedBid(room.startingPurse, 0, fixedP, parsed)
+            } else 0L
+            AlertDialog(
+                onDismissRequest = { showCustomBaseDialog = false },
+                containerColor = StadiumNavy900,
+                title = {
+                    Text(
+                        text = "SET BASE PRICE",
+                        fontFamily = DisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Applies to all players and max-bid reserve math. Locked once the auction starts. Default is ₹$defaultBase.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { raw -> inputText = raw.filter { it.isDigit() }.take(7) },
+                            label = { Text("Base price (₹)") },
+                            isError = inputText.isNotBlank() && !valid,
+                            supportingText = {
+                                Text(
+                                    if (valid) "Opening max bid: ₹$previewOpeningMax (reserves ${fixedP - 1} × ₹$parsed)"
+                                    else "Enter ₹1 to ₹$maxBase (so teams can afford $fixedP players)"
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("custom_base_price_input"),
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCustomBaseDialog = false }) { Text("Cancel") }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onUpdateBasePrice(parsed)
+                            showCustomBaseDialog = false
+                        },
+                        enabled = valid && !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Gold500,
+                            contentColor = Color(0xFF1A1200),
+                        ),
+                        modifier = Modifier.testTag("custom_base_price_apply_button"),
+                    ) {
+                        Text("Apply")
+                    }
+                },
+            )
         }
 
         if (showCustomIncrementDialog) {
@@ -1020,7 +1148,7 @@ private fun BidderActionPanel(
                         text = if (hasLeader) {
                             "Host bid increment: +₹$step per raise."
                         } else {
-                            "Opening bid starts at ₹$unit (Purse ÷ 50)."
+                            "Opening bid starts at the common base price (₹$unit)."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1403,7 +1531,7 @@ private fun BidIncrementDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Choose how much each raise increases the bid. Default is +₹$basePrice (Purse ÷ 50).",
+                    text = "Choose how much each raise increases the bid. Default matches the base price (+₹$basePrice).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

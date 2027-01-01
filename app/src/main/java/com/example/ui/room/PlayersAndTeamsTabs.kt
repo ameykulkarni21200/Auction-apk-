@@ -270,10 +270,15 @@ fun TeamsTab(
                         color = Gold500,
                         textAlign = TextAlign.Center,
                     )
-                    if (room.startingPurse != AuctionConstants.DEFAULT_STARTING_PURSE) {
+                    val defaultBase = AuctionConstants.basePriceForPurse(room.startingPurse)
+                    if (room.startingPurse != AuctionConstants.DEFAULT_STARTING_PURSE || unitPrice != defaultBase) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Scale: ₹${room.startingPurse} ÷ 50 = ₹$unitPrice • Fixed squad: $fixedPlayers players",
+                            text = if (unitPrice == defaultBase) {
+                                "Scale: ₹${room.startingPurse} ÷ 50 = ₹$unitPrice • Fixed squad: $fixedPlayers players"
+                            } else {
+                                "Base price: ₹$unitPrice (default ₹$defaultBase) • Fixed squad: $fixedPlayers players"
+                            },
                             fontFamily = MonoFont,
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

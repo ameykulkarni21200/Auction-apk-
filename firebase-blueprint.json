@@ -92,7 +92,7 @@
         },
         "basePrice": {
           "type": "integer",
-          "description": "Base price and unit scale equal to startingPurse / 50 (default 1 Rs)."
+          "description": "Common base price per player used for opening bids and max-bid reserve formula (defaults to startingPurse / 50; editable by host during SETUP only)."
         },
         "bidIncrement": {
           "type": "integer",

@@ -336,6 +336,10 @@ class AuctionRepository(
                     ?: throw IllegalStateException("Room not found")
                 check(room.auctioneerId == uid) { "Only the auctioneer can change this rule." }
                 check(room.parsedStatus == AuctionStatus.SETUP) { "Fixed players per team is locked once the auction starts." }
+                val base = room.effectiveBasePrice
+                check(base * newFixed <= room.startingPurse) {
+                    "Lower base price (currently ₹$base) or raise total purse so teams can afford $newFixed players."
+                }
                 tx.update(
                     ref,
                     mapOf(
@@ -387,6 +391,50 @@ class AuctionRepository(
                         "bidders" to updatedBidders,
                         "players" to updatedPlayers,
                         "lastEventText" to "Total purse set to ₹$newPurse (base ₹$newBase)",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBasePrice(roomCode: String, newBasePrice: Long): Result<Unit> {
+        val path = "auctions/$roomCode"
+        return try {
+            val uid = requireUserId()
+            require(newBasePrice >= 1L) { "Base price must be at least ₹1." }
+            val ref = db.collection("auctions").document(roomCode)
+            db.runTransaction { tx ->
+                val room = tx.get(ref).toObject(AuctionRoom::class.java)
+                    ?: throw IllegalStateException("Room not found")
+                check(room.auctioneerId == uid) { "Only the host can change the base price." }
+                check(room.parsedStatus == AuctionStatus.SETUP) { "Base price is locked once the auction starts." }
+                val maxBase = AuctionConstants.maxBasePriceFor(room.startingPurse, room.fixedPlayersPerTeam)
+                require(newBasePrice in 1L..maxBase) {
+                    "Base price must be between ₹1 and ₹$maxBase so each team can afford ${room.fixedPlayersPerTeam} players."
+                }
+                val oldBase = room.effectiveBasePrice
+                val nextIncrement = if (room.bidIncrement <= 0L || room.bidIncrement == oldBase) {
+                    newBasePrice
+                } else {
+                    room.bidIncrement
+                }
+                val updatedPlayers = room.players.mapValues { (_, player) ->
+                    player.copy(basePrice = newBasePrice).toMap()
+                }
+                tx.update(
+                    ref,
+                    mapOf(
+                        "basePrice" to newBasePrice,
+                        "bidIncrement" to nextIncrement,
+                        "players" to updatedPlayers,
+                        "lastEventText" to "Common base price set to ₹$newBasePrice",
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )

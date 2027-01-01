@@ -81,6 +81,12 @@ class AuctionRoomViewModel(
         repository.updateStartingPurse(roomCode, newPurse)
     }
 
+    fun updateBasePrice(newBasePrice: Long) = runAction(
+        "Base price updated to ₹$newBasePrice"
+    ) {
+        repository.updateBasePrice(roomCode, newBasePrice)
+    }
+
     fun updateBidIncrement(newIncrement: Long) = runAction(
         "Bid increment updated to +₹$newIncrement"
     ) {

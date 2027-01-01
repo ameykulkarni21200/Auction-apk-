@@ -31,6 +31,12 @@ object AuctionConstants {
     fun isValidStartingPurse(amount: Long): Boolean =
         amount in MIN_STARTING_PURSE..MAX_STARTING_PURSE && amount % PURSE_MULTIPLE == 0L
 
+    fun maxBasePriceFor(startingPurse: Long, fixedPlayersPerTeam: Int): Long =
+        (startingPurse / fixedPlayersPerTeam.coerceAtLeast(1)).coerceAtLeast(1L)
+
+    fun isValidBasePrice(basePrice: Long, startingPurse: Long, fixedPlayersPerTeam: Int): Boolean =
+        basePrice in 1L..maxBasePriceFor(startingPurse, fixedPlayersPerTeam)
+
     fun generateRoomCode(): String = buildString {
         repeat(ROOM_CODE_LENGTH) {
             append(ROOM_CODE_CHARS[Random.nextInt(ROOM_CODE_CHARS.length)])
@@ -119,6 +125,16 @@ object AuctionMath {
             .map { it * unit }
             .filter { it in 1L..startingPurse }
             .distinct()
+    }
+
+    fun basePricePresets(startingPurse: Long, fixedPlayersPerTeam: Int): List<Long> {
+        val defaultBase = AuctionConstants.basePriceForPurse(startingPurse)
+        val maxAllowed = AuctionConstants.maxBasePriceFor(startingPurse, fixedPlayersPerTeam)
+        return listOf(1L, 2L, 3L, 5L, 10L)
+            .map { it * defaultBase }
+            .filter { it in 1L..maxAllowed }
+            .distinct()
+            .ifEmpty { listOf(1L) }
     }
 
     fun calculateMaxAllowedBid(

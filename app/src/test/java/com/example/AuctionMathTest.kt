@@ -125,4 +125,27 @@ class AuctionMathTest {
         assertEquals(18L, breakdown.maxAllowedBid)
         assertEquals(2L, breakdown.reservedForSquad)
     }
+
+    @Test
+    fun customBasePriceOverridesReserveAndOpeningBid() {
+        // Purse 50, fixed 5 -> max valid basePrice = 50 / 5 = 10
+        assertEquals(10L, AuctionConstants.maxBasePriceFor(50L, 5))
+        assertTrue(AuctionConstants.isValidBasePrice(5L, 50L, 5))
+        assertTrue(AuctionConstants.isValidBasePrice(10L, 50L, 5))
+        assertFalse(AuctionConstants.isValidBasePrice(0L, 50L, 5))
+        assertFalse(AuctionConstants.isValidBasePrice(11L, 50L, 5))
+        assertEquals(listOf(1L, 2L, 3L, 5L, 10L), AuctionMath.basePricePresets(50L, 5))
+
+        // With custom basePrice = 5 (on purse 50, fixed 4, owned 1, amountLeft 30):
+        // reserve = (4 - 2) * 5 = 10 -> maxAllowed = 30 - 10 = 20
+        val player = BidderEntry(bidderId = "p1", name = "Asha", amountLeft = 30L, playersOwned = 1L)
+        assertEquals(20L, AuctionMath.calculateMaxAllowedBid(30L, 1, 4, basePrice = 5L))
+        // Opening bid must equal custom basePrice (5), not default 1
+        assertNotNull(AuctionMath.validateBid(1L, player, fixedPlayersPerTeam = 4, currentBid = 0L, highestBidderId = "", basePrice = 5L))
+        assertNull(AuctionMath.validateBid(5L, player, fixedPlayersPerTeam = 4, currentBid = 0L, highestBidderId = "", basePrice = 5L))
+        // Custom basePrice = 5 with custom bidIncrement = 2: 5 -> 7 allowed, 5 -> 10 rejected, 20 max allowed
+        assertNull(AuctionMath.validateBid(7L, player, fixedPlayersPerTeam = 4, currentBid = 5L, highestBidderId = "bob", basePrice = 5L, bidIncrement = 2L))
+        assertNotNull(AuctionMath.validateBid(10L, player, fixedPlayersPerTeam = 4, currentBid = 5L, highestBidderId = "bob", basePrice = 5L, bidIncrement = 2L))
+        assertNotNull(AuctionMath.validateBid(21L, player, fixedPlayersPerTeam = 4, currentBid = 19L, highestBidderId = "bob", basePrice = 5L, bidIncrement = 2L))
+    }
 }

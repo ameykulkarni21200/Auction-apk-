@@ -136,8 +136,9 @@ test("Auctioneer creates room, adds players, and locks minPlayersPerTeam once LI
   await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 120, basePrice: 2 }));
   // Reject above max starting purse (50,00,000)
   await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 5000050, basePrice: 100001 }));
-  // Reject mismatched basePrice for startingPurse
-  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 500, basePrice: 1 }));
+  // Reject invalid basePrice (0 or above startingPurse)
+  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 500, basePrice: 0 }));
+  await assertFails(hostDb.collection("auctions").doc(ROOM_CODE).set({ ...payload, startingPurse: 500, basePrice: 501 }));
   // Allow exact max starting purse (50,00,000 -> base 1,00,000)
   await assertSucceeds(hostDb.collection("auctions").doc("MAX50L").set({ ...payload, roomCode: "MAX50L", startingPurse: 5000000, basePrice: 100000 }));
   // Reject future timestamp
@@ -184,10 +185,16 @@ test("Auctioneer creates room, adds players, and locks minPlayersPerTeam once LI
     })
   );
 
-  // Once LIVE, minPlayersPerTeam and startingPurse cannot change
+  // Once LIVE, minPlayersPerTeam, startingPurse, and basePrice cannot change
   await assertFails(
     hostDb.collection("auctions").doc(ROOM_CODE).update({
       minPlayersPerTeam: 2,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    hostDb.collection("auctions").doc(ROOM_CODE).update({
+      basePrice: 5,
       updatedAt: new Date(Date.now() - 200),
     })
   );
@@ -619,6 +626,118 @@ test("Host can adjust bidIncrement live and counter-bid turn works with 3+ bidde
       recentBids: [{ bidderName: "Carol", amount: 11, playerId: "p_3" }],
       lastEventText: "Carol bid Rs 11 — asking Bob",
       updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Custom setup basePrice is locked once LIVE and governs live opening bid and reserve formula", async () => {
+  const hostDb = testEnv.authenticatedContext(AUCTIONEER_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(hostDb.collection("auctions").doc(ROOM_CODE).set(baseAuctionPayload()));
+
+  // Host sets custom basePrice = 5 (on 50 purse) in SETUP -> SUCCEEDS
+  await assertSucceeds(
+    hostDb.collection("auctions").doc(ROOM_CODE).update({
+      basePrice: 5,
+      bidIncrement: 5,
+      lastEventText: "Common base price set to Rs 5",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Seed LIVE state with custom basePrice=5, fixed=4, Alice has 20 left & 1 owned -> reserve (4-2)*5=10 -> max=10
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("auctions").doc(ROOM_CODE).set(
+      baseAuctionPayload({
+        startingPurse: 50,
+        basePrice: 5,
+        bidIncrement: 5,
+        minPlayersPerTeam: 4,
+        status: "LIVE",
+        activePlayerId: "p_9",
+        activePlayerName: "K L Rahul",
+        activePlayerRole: "Batsman",
+        currentBid: 0,
+        highestBidderId: "",
+        highestBidderName: "",
+        highestBidderUserId: "",
+        bidCount: 0,
+        memberUids: [AUCTIONEER_UID, ALICE_UID, BOB_UID],
+        bidders: {
+          [ALICE_UID]: bidderEntry(ALICE_UID, "Alice", { amountLeft: 20, amountSpent: 30, playersOwned: 1 }),
+          [BOB_UID]: bidderEntry(BOB_UID, "Bob", { amountLeft: 50, amountSpent: 0, playersOwned: 0 }),
+        },
+      })
+    );
+  });
+
+  // Host cannot change basePrice mid-auction
+  await assertFails(
+    hostDb.collection("auctions").doc(ROOM_CODE).update({
+      basePrice: 2,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Opening bid of 1 (old default) is DENIED; exact custom basePrice (5) SUCCEEDS
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 1,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      bidCount: 1,
+      recentBids: [{ bidderName: "Alice", amount: 1, playerId: "p_9" }],
+      lastEventText: "Alice bid Rs 1",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 5,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      bidCount: 1,
+      recentBids: [{ bidderName: "Alice", amount: 5, playerId: "p_9" }],
+      lastEventText: "Alice bid Rs 5",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob raises to 10 (still reserving for squad) -> SUCCEEDS; Alice now tries 15 (exceeds max=10 under basePrice=5 reserve!) -> DENIED
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertSucceeds(
+    bobDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 10,
+      highestBidderId: BOB_UID,
+      highestBidderName: "Bob",
+      highestBidderUserId: BOB_UID,
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      bidCount: 2,
+      recentBids: [{ bidderName: "Bob", amount: 10, playerId: "p_9" }],
+      lastEventText: "Bob bid Rs 10",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 15,
+      highestBidderId: ALICE_UID,
+      highestBidderName: "Alice",
+      highestBidderUserId: ALICE_UID,
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      bidCount: 3,
+      recentBids: [{ bidderName: "Alice", amount: 15, playerId: "p_9" }],
+      lastEventText: "Alice bid Rs 15",
+      updatedAt: new Date(Date.now() - 300),
     })
   );
 });

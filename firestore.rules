@@ -69,7 +69,7 @@ service cloud.firestore {
              d.auctioneerId is string && d.auctioneerId.size() >= 1 && d.auctioneerId.size() <= 128 &&
              d.auctioneerName is string && d.auctioneerName.size() >= 1 && d.auctioneerName.size() <= 60 &&
              d.startingPurse is int && d.startingPurse >= 50 && d.startingPurse <= 5000000 && d.startingPurse % 50 == 0 &&
-             d.basePrice is int && d.basePrice == d.startingPurse / 50 &&
+             d.basePrice is int && d.basePrice >= 1 && d.basePrice <= d.startingPurse &&
              (!('bidIncrement' in d) || (d.bidIncrement is int && d.bidIncrement >= 1 && d.bidIncrement <= d.startingPurse)) &&
              d.minPlayersPerTeam is int && d.minPlayersPerTeam >= 1 && d.minPlayersPerTeam <= 25 &&
              d.status in ['SETUP', 'LIVE', 'COMPLETED'] &&
