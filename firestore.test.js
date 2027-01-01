@@ -472,3 +472,153 @@ test("Custom scaled purse (500 -> base 10) enforces exact purse on join, lock on
   );
 });
 
+test("Host can adjust bidIncrement live and counter-bid turn works with 3+ bidders", async () => {
+  const CAROL_UID = "carol_bidder_4";
+  const hostDb = testEnv.authenticatedContext(AUCTIONEER_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("auctions").doc(ROOM_CODE).set(
+      baseAuctionPayload({
+        status: "LIVE",
+        bidIncrement: 1,
+        minPlayersPerTeam: 4,
+        activePlayerId: "p_3",
+        activePlayerName: "MS Dhoni",
+        activePlayerRole: "Wicket-Keeper",
+        currentBid: 1,
+        highestBidderId: ALICE_UID,
+        highestBidderName: "Alice",
+        highestBidderUserId: ALICE_UID,
+        awaitingBidderId: "",
+        awaitingBidderName: "",
+        bidCount: 1,
+        memberUids: [AUCTIONEER_UID, ALICE_UID, BOB_UID, CAROL_UID],
+        bidders: {
+          [ALICE_UID]: bidderEntry(ALICE_UID, "Alice", { amountLeft: 50, playersOwned: 0 }),
+          [BOB_UID]: bidderEntry(BOB_UID, "Bob", { amountLeft: 50, playersOwned: 0 }),
+          [CAROL_UID]: bidderEntry(CAROL_UID, "Carol", { amountLeft: 50, playersOwned: 0 }),
+        },
+      })
+    );
+  });
+
+  // Friend cannot change bidIncrement
+  await assertFails(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      bidIncrement: 5,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Host changes bidIncrement live from 1 -> 5 -> SUCCEEDS
+  await assertSucceeds(
+    hostDb.collection("auctions").doc(ROOM_CODE).update({
+      bidIncrement: 5,
+      lastEventText: "Bid increment changed to +Rs 5",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob tries old +1 step (1 -> 2) -> DENIED
+  await assertFails(
+    bobDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 2,
+      highestBidderId: BOB_UID,
+      highestBidderName: "Bob",
+      highestBidderUserId: BOB_UID,
+      awaitingBidderId: ALICE_UID,
+      awaitingBidderName: "Alice",
+      bidCount: 2,
+      recentBids: [{ bidderName: "Bob", amount: 2, playerId: "p_3" }],
+      lastEventText: "Bob bid Rs 2",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Bob tries skipping awaitingBidderId when >2 bidders and Alice is eligible -> DENIED
+  await assertFails(
+    bobDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 6,
+      highestBidderId: BOB_UID,
+      highestBidderName: "Bob",
+      highestBidderUserId: BOB_UID,
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      bidCount: 2,
+      recentBids: [{ bidderName: "Bob", amount: 6, playerId: "p_3" }],
+      lastEventText: "Bob bid Rs 6",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Bob bids +5 (1 -> 6) and sets awaitingBidderId = Alice -> SUCCEEDS
+  await assertSucceeds(
+    bobDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 6,
+      highestBidderId: BOB_UID,
+      highestBidderName: "Bob",
+      highestBidderUserId: BOB_UID,
+      awaitingBidderId: ALICE_UID,
+      awaitingBidderName: "Alice",
+      bidCount: 2,
+      recentBids: [{ bidderName: "Bob", amount: 6, playerId: "p_3" }],
+      lastEventText: "Bob bid Rs 6 — asking Alice",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Carol cannot cut in while Alice is asked to counter-bid
+  await assertFails(
+    carolDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 11,
+      highestBidderId: CAROL_UID,
+      highestBidderName: "Carol",
+      highestBidderUserId: CAROL_UID,
+      awaitingBidderId: BOB_UID,
+      awaitingBidderName: "Bob",
+      bidCount: 3,
+      recentBids: [{ bidderName: "Carol", amount: 11, playerId: "p_3" }],
+      lastEventText: "Carol bid Rs 11",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Carol cannot pass on Alice's behalf
+  await assertFails(
+    carolDb.collection("auctions").doc(ROOM_CODE).update({
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      lastEventText: "Carol tried to pass",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Alice passes -> opens the floor
+  await assertSucceeds(
+    aliceDb.collection("auctions").doc(ROOM_CODE).update({
+      awaitingBidderId: "",
+      awaitingBidderName: "",
+      lastEventText: "Alice passed — floor open!",
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
+
+  // Now Carol can bid +5 (6 -> 11), asking Bob!
+  await assertSucceeds(
+    carolDb.collection("auctions").doc(ROOM_CODE).update({
+      currentBid: 11,
+      highestBidderId: CAROL_UID,
+      highestBidderName: "Carol",
+      highestBidderUserId: CAROL_UID,
+      awaitingBidderId: BOB_UID,
+      awaitingBidderName: "Bob",
+      bidCount: 3,
+      recentBids: [{ bidderName: "Carol", amount: 11, playerId: "p_3" }],
+      lastEventText: "Carol bid Rs 11 — asking Bob",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});

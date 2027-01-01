@@ -35,14 +35,17 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -109,6 +112,8 @@ fun StageTab(
     isBusy: Boolean,
     onUpdateFixedPlayers: (Int) -> Unit,
     onUpdateStartingPurse: (Long) -> Unit,
+    onUpdateBidIncrement: (Long) -> Unit,
+    onPassCounterBid: () -> Unit,
     onOpenAddPlayers: () -> Unit,
     onOpenAddBidder: () -> Unit,
     onShareCode: () -> Unit,
@@ -138,6 +143,7 @@ fun StageTab(
                         isBusy = isBusy,
                         onUpdateFixedPlayers = onUpdateFixedPlayers,
                         onUpdateStartingPurse = onUpdateStartingPurse,
+                        onUpdateBidIncrement = onUpdateBidIncrement,
                         onOpenAddPlayers = onOpenAddPlayers,
                         onOpenAddBidder = onOpenAddBidder,
                         onShareCode = onShareCode,
@@ -175,6 +181,8 @@ fun StageTab(
                                 room = room,
                                 isBusy = isBusy,
                                 onPlacePaddleBid = onPlacePaddleBid,
+                                onUpdateBidIncrement = onUpdateBidIncrement,
+                                onPassCounterBid = onPassCounterBid,
                                 onSellPlayer = onSellPlayer,
                                 onMarkUnsold = onMarkUnsold,
                                 onUndoBid = onUndoBid,
@@ -188,6 +196,7 @@ fun StageTab(
                                 bidder = myBidder,
                                 isBusy = isBusy,
                                 onPlaceBid = onPlaceMyBid,
+                                onPassCounterBid = onPassCounterBid,
                             )
                         }
                     }
@@ -268,6 +277,7 @@ private fun SetupStageCard(
     isBusy: Boolean,
     onUpdateFixedPlayers: (Int) -> Unit,
     onUpdateStartingPurse: (Long) -> Unit,
+    onUpdateBidIncrement: (Long) -> Unit,
     onOpenAddPlayers: () -> Unit,
     onOpenAddBidder: () -> Unit,
     onShareCode: () -> Unit,
@@ -275,6 +285,8 @@ private fun SetupStageCard(
 ) {
     val fixedP = room.fixedPlayersPerTeam
     val unitPrice = room.effectiveBasePrice
+    val bidStep = room.effectiveBidIncrement
+    val incrementPresets = AuctionMath.incrementPresets(unitPrice, room.startingPurse)
     val openingMax = AuctionMath.calculateMaxAllowedBid(
         amountLeft = room.startingPurse,
         playersOwned = 0,
@@ -283,6 +295,7 @@ private fun SetupStageCard(
     )
     val readyToStart = room.players.isNotEmpty() && room.bidders.isNotEmpty()
     var showCustomPurseDialog by remember { mutableStateOf(false) }
+    var showCustomIncrementDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Hero setup banner
@@ -384,6 +397,14 @@ private fun SetupStageCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Text("Bid Increment (editable live)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("+₹$bidStep / bid", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = Gold400)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text("Opening Max Bid", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("₹$openingMax", fontFamily = MonoFont, fontWeight = FontWeight.Bold, color = Emerald400)
                 }
@@ -478,8 +499,71 @@ private fun SetupStageCard(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StadiumNavy900,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "Bid increment per raise (adjustable live)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                incrementPresets.forEach { preset ->
+                                    FilterChip(
+                                        selected = bidStep == preset,
+                                        onClick = { if (bidStep != preset) onUpdateBidIncrement(preset) },
+                                        enabled = !isBusy,
+                                        label = { Text("+₹$preset", fontFamily = MonoFont, fontSize = 11.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Gold500,
+                                            selectedLabelColor = Color(0xFF1A1200),
+                                        ),
+                                    )
+                                }
+                                FilterChip(
+                                    selected = bidStep !in incrementPresets,
+                                    onClick = { showCustomIncrementDialog = true },
+                                    enabled = !isBusy,
+                                    label = {
+                                        Text(
+                                            if (bidStep !in incrementPresets) "+₹$bidStep" else "Custom",
+                                            fontFamily = MonoFont,
+                                            fontSize = 11.sp,
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Gold500,
+                                        selectedLabelColor = Color(0xFF1A1200),
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        if (showCustomIncrementDialog) {
+            BidIncrementDialog(
+                currentIncrement = bidStep,
+                basePrice = unitPrice,
+                startingPurse = room.startingPurse,
+                isBusy = isBusy,
+                onDismiss = { showCustomIncrementDialog = false },
+                onApply = { newStep ->
+                    onUpdateBidIncrement(newStep)
+                    showCustomIncrementDialog = false
+                },
+            )
         }
 
         if (showCustomPurseDialog) {
@@ -727,11 +811,15 @@ private fun BidderActionPanel(
     bidder: BidderEntry,
     isBusy: Boolean,
     onPlaceBid: (Long) -> Unit,
+    onPassCounterBid: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val hasLeader = room.highestBidderId.isNotBlank()
     val isLeading = room.highestBidderId == bidder.bidderId
+    val isAwaited = room.awaitingBidderId == bidder.bidderId
+    val isBlockedByTurn = room.hasAwaitingBidder && !isAwaited
     val unit = room.effectiveBasePrice
+    val step = room.effectiveBidIncrement
     val fixedPlayers = room.fixedPlayersPerTeam
     val breakdown = AuctionMath.getBreakdown(
         bidder = bidder,
@@ -739,6 +827,7 @@ private fun BidderActionPanel(
         currentBid = room.currentBid,
         hasHighestBidder = hasLeader,
         basePrice = unit,
+        bidIncrement = step,
     )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MaxBidBreakdownCard(
@@ -747,7 +836,135 @@ private fun BidderActionPanel(
             startingPurse = room.startingPurse,
         )
 
-        if (!isLeading && breakdown.canAffordNextBid) {
+        if (!isLeading && isAwaited) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Gold500.copy(alpha = 0.14f),
+                border = BorderStroke(1.5.dp, Gold500.copy(alpha = 0.8f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "YOUR TURN TO COUNTER-BID",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold400,
+                            letterSpacing = 1.sp,
+                        )
+                        StatusBadge(label = "+₹$step STEP", color = Gold500)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${room.highestBidderName} outbid you. Bid ₹${breakdown.minNextBid} or pass to open the floor.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPassCounterBid()
+                            },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(54.dp)
+                                .testTag("pass_counter_bid_button"),
+                        ) {
+                            Text("PASS", fontWeight = FontWeight.Bold)
+                        }
+                        if (breakdown.canAffordNextBid) {
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onPlaceBid(breakdown.minNextBid)
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Gold500,
+                                    contentColor = Color(0xFF1A1200),
+                                ),
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .height(54.dp)
+                                    .testTag("bid_next_button"),
+                            ) {
+                                Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "BID ₹${breakdown.minNextBid}",
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (!isLeading && isBlockedByTurn) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = StadiumNavy850,
+                border = BorderStroke(1.dp, Gold500.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HourglassTop,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "WAITING ON ${room.awaitingBidderName.uppercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold400,
+                            letterSpacing = 1.sp,
+                        )
+                    }
+                    Text(
+                        text = "The host is asking ${room.awaitingBidderName} to counter-bid or pass before the floor opens.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {},
+                        enabled = false,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("bid_waiting_button"),
+                    ) {
+                        Text(
+                            text = "WAITING FOR ${room.awaitingBidderName.uppercase()}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+        } else if (!isLeading && breakdown.canAffordNextBid) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = StadiumNavy850,
@@ -767,7 +984,7 @@ private fun BidderActionPanel(
                             letterSpacing = 1.sp,
                         )
                         StatusBadge(
-                            label = if (hasLeader) "+₹$unit STEP" else "BASE ₹$unit",
+                            label = if (hasLeader) "+₹$step STEP" else "BASE ₹$unit",
                             color = Gold500,
                         )
                     }
@@ -801,7 +1018,7 @@ private fun BidderActionPanel(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (hasLeader) {
-                            "Fixed increment: +₹$unit per bid (Purse ÷ 50)."
+                            "Host bid increment: +₹$step per raise."
                         } else {
                             "Opening bid starts at ₹$unit (Purse ÷ 50)."
                         },
@@ -851,14 +1068,18 @@ private fun AuctioneerGavelCard(
     room: AuctionRoom,
     isBusy: Boolean,
     onPlacePaddleBid: (String, Long) -> Unit,
+    onUpdateBidIncrement: (Long) -> Unit,
+    onPassCounterBid: () -> Unit,
     onSellPlayer: () -> Unit,
     onMarkUnsold: () -> Unit,
     onUndoBid: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val unit = room.effectiveBasePrice
+    val step = room.effectiveBidIncrement
     val fixedPlayers = room.fixedPlayersPerTeam
     val hasLeader = room.highestBidderId.isNotBlank()
+    var showIncrementDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Hammer action bar
@@ -915,6 +1136,53 @@ private fun AuctioneerGavelCard(
             }
         }
 
+        if (room.hasAwaitingBidder) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Gold500.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, Gold500.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.HourglassTop,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Asking ${room.awaitingBidderName} to counter-bid or pass",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Gold400,
+                        )
+                        Text(
+                            text = "Tap ${room.awaitingBidderName}'s paddle below or open the floor.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onPassCounterBid,
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Gold500.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold400),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("host_pass_open_floor_button"),
+                    ) {
+                        Text("PASS / OPEN", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // Paddle grid for auctioneer-side bids (works for both manually added and joined friends)
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -934,7 +1202,36 @@ private fun AuctioneerGavelCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         letterSpacing = 1.sp,
                     )
-                    StatusBadge(label = "+₹$unit STEP", color = Gold500)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Gold500.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Gold500.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !isBusy) { showIncrementDialog = true }
+                            .testTag("edit_bid_increment_chip"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "+₹$step STEP",
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Gold400,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Change bid increment",
+                                tint = Gold400,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -942,18 +1239,25 @@ private fun AuctioneerGavelCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     room.sortedBidders.forEach { bidder ->
                         val isLeader = room.highestBidderId == bidder.bidderId
+                        val isAwaited = room.awaitingBidderId == bidder.bidderId
+                        val isBlockedByTurn = room.hasAwaitingBidder && !isAwaited && !isLeader
                         val breakdown = AuctionMath.getBreakdown(
                             bidder = bidder,
                             fixedPlayersPerTeam = fixedPlayers,
                             currentBid = room.currentBid,
                             hasHighestBidder = hasLeader,
                             basePrice = unit,
+                            bidIncrement = step,
                         )
-                        val proposedBid = if (!hasLeader) unit else room.currentBid + unit
-                        val canTap = !isLeader && !isBusy && !breakdown.isSquadFull && proposedBid <= breakdown.maxAllowedBid
+                        val proposedBid = if (!hasLeader) unit else room.currentBid + step
+                        val canTap = !isLeader && !isBlockedByTurn && !isBusy && !breakdown.isSquadFull && proposedBid <= breakdown.maxAllowedBid
 
                         val bgColor by animateColorAsState(
-                            targetValue = if (isLeader) Gold500.copy(alpha = 0.16f) else StadiumNavy900,
+                            targetValue = when {
+                                isLeader -> Gold500.copy(alpha = 0.16f)
+                                isAwaited -> Gold500.copy(alpha = 0.10f)
+                                else -> StadiumNavy900
+                            },
                             animationSpec = spring(),
                             label = "paddle_bg",
                         )
@@ -962,8 +1266,12 @@ private fun AuctioneerGavelCard(
                             shape = RoundedCornerShape(14.dp),
                             color = bgColor,
                             border = BorderStroke(
-                                width = if (isLeader) 1.5.dp else 1.dp,
-                                color = if (isLeader) Gold500 else MaterialTheme.colorScheme.outlineVariant,
+                                width = if (isLeader || isAwaited) 1.5.dp else 1.dp,
+                                color = when {
+                                    isLeader -> Gold500
+                                    isAwaited -> Gold400.copy(alpha = 0.85f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                },
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -981,7 +1289,7 @@ private fun AuctioneerGavelCard(
                                     name = bidder.name,
                                     colorIndex = bidder.avatarColorIndex,
                                     size = 38.dp,
-                                    highlighted = isLeader,
+                                    highlighted = isLeader || isAwaited,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -992,12 +1300,15 @@ private fun AuctioneerGavelCard(
                                         Text(
                                             text = bidder.name,
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = if (canTap || isLeader) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (canTap || isLeader || isAwaited) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (bidder.manualEntry) {
                                             StatusBadge(label = "HOST", color = Color(0xFF38BDF8))
+                                        }
+                                        if (isAwaited) {
+                                            StatusBadge(label = "ASK", color = Gold400)
                                         }
                                     }
                                     Text(
@@ -1018,6 +1329,7 @@ private fun AuctioneerGavelCard(
 
                                 when {
                                     isLeader -> StatusBadge(label = "LEAD", color = Gold500)
+                                    isBlockedByTurn -> StatusBadge(label = "WAIT", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     breakdown.isSquadFull -> StatusBadge(label = "FULL", color = Emerald400)
                                     canTap -> {
                                         Surface(
@@ -1043,6 +1355,111 @@ private fun AuctioneerGavelCard(
             }
         }
     }
+
+    if (showIncrementDialog) {
+        BidIncrementDialog(
+            currentIncrement = step,
+            basePrice = unit,
+            startingPurse = room.startingPurse,
+            isBusy = isBusy,
+            onDismiss = { showIncrementDialog = false },
+            onApply = { newStep ->
+                onUpdateBidIncrement(newStep)
+                showIncrementDialog = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BidIncrementDialog(
+    currentIncrement: Long,
+    basePrice: Long,
+    startingPurse: Long,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (Long) -> Unit,
+) {
+    var inputText by remember(currentIncrement) { mutableStateOf(currentIncrement.toString()) }
+    val presets = remember(basePrice, startingPurse) {
+        AuctionMath.incrementPresets(basePrice, startingPurse)
+    }
+    val parsed = inputText.toLongOrNull() ?: 0L
+    val valid = parsed in 1L..startingPurse
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StadiumNavy900,
+        title = {
+            Text(
+                text = "SET BID INCREMENT",
+                fontFamily = DisplayFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Choose how much each raise increases the bid. Default is +₹$basePrice (Purse ÷ 50).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = parsed == preset,
+                            onClick = { inputText = preset.toString() },
+                            enabled = !isBusy,
+                            label = { Text("+₹$preset", fontFamily = MonoFont, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Gold500,
+                                selectedLabelColor = Color(0xFF1A1200),
+                            ),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { raw -> inputText = raw.filter { it.isDigit() }.take(7) },
+                    label = { Text("Increment (₹)") },
+                    isError = inputText.isNotBlank() && !valid,
+                    supportingText = {
+                        Text(
+                            if (valid) "Each raise adds +₹$parsed to the current bid"
+                            else "Enter a value between ₹1 and ₹$startingPurse"
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bid_increment_input"),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApply(parsed) },
+                enabled = valid && !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Gold500,
+                    contentColor = Color(0xFF1A1200),
+                ),
+                modifier = Modifier.testTag("bid_increment_apply_button"),
+            ) {
+                Text("Apply")
+            }
+        },
+    )
 }
 
 @Composable

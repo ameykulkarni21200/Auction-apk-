@@ -103,4 +103,26 @@ class AuctionMathTest {
         assertNull(AuctionMath.validateBid(100L, raj, fixedPlayersPerTeam = 5, currentBid = 90L, highestBidderId = "bob", basePrice = 10L))
         assertNotNull(AuctionMath.validateBid(110L, raj, fixedPlayersPerTeam = 5, currentBid = 100L, highestBidderId = "bob", basePrice = 10L))
     }
+
+    @Test
+    fun validateBidSupportsCustomIncrementWhileKeepingBaseReserve() {
+        // 50 Rs purse (base=1), host sets bidIncrement = 5
+        val alice = BidderEntry(bidderId = "alice", name = "Alice", amountLeft = 20L, playersOwned = 2L)
+        // Reserve still uses base price (1): fixed 5, owned 2 -> reserve (5 - 3) * 1 = 2 -> max = 18
+        assertEquals(18L, AuctionMath.calculateMaxAllowedBid(20L, 2, 5, 1L))
+        // Presets for base=1, purse=50 -> [1, 2, 5, 10]
+        assertEquals(listOf(1L, 2L, 5L, 10L), AuctionMath.incrementPresets(1L, 50L))
+        // Opening bid still equals basePrice (1), NOT bidIncrement (5)
+        assertNull(AuctionMath.validateBid(1L, alice, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 1L, bidIncrement = 5L))
+        assertNotNull(AuctionMath.validateBid(5L, alice, fixedPlayersPerTeam = 5, currentBid = 0L, highestBidderId = "", basePrice = 1L, bidIncrement = 5L))
+        // Subsequent bids must use exact +5 increment: 1 -> 6 allowed, 1 -> 2 rejected
+        assertNull(AuctionMath.validateBid(6L, alice, fixedPlayersPerTeam = 5, currentBid = 1L, highestBidderId = "bob", basePrice = 1L, bidIncrement = 5L))
+        assertNotNull(AuctionMath.validateBid(2L, alice, fixedPlayersPerTeam = 5, currentBid = 1L, highestBidderId = "bob", basePrice = 1L, bidIncrement = 5L))
+        assertEquals(11L, AuctionMath.calculateMinNextBid(6L, hasHighestBidder = true, basePrice = 1L, bidIncrement = 5L))
+        // Breakdown reflects custom step while keeping base reserve
+        val breakdown = AuctionMath.getBreakdown(alice, fixedPlayersPerTeam = 5, currentBid = 6L, hasHighestBidder = true, basePrice = 1L, bidIncrement = 5L)
+        assertEquals(11L, breakdown.minNextBid)
+        assertEquals(18L, breakdown.maxAllowedBid)
+        assertEquals(2L, breakdown.reservedForSquad)
+    }
 }

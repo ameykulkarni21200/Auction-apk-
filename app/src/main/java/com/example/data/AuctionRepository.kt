@@ -166,6 +166,7 @@ class AuctionRepository(
                 "auctioneerName" to cleanHost,
                 "startingPurse" to startingPurse,
                 "basePrice" to basePrice,
+                "bidIncrement" to basePrice,
                 "minPlayersPerTeam" to fixedPlayersPerTeam.toLong(),
                 "status" to AuctionStatus.SETUP.name,
                 "activePlayerId" to "",
@@ -175,6 +176,8 @@ class AuctionRepository(
                 "highestBidderId" to "",
                 "highestBidderName" to "",
                 "highestBidderUserId" to "",
+                "awaitingBidderId" to "",
+                "awaitingBidderName" to "",
                 "bidCount" to 0L,
                 "memberUids" to listOf(uid),
                 "bidders" to emptyMap<String, Any>(),
@@ -380,6 +383,7 @@ class AuctionRepository(
                     mapOf(
                         "startingPurse" to newPurse,
                         "basePrice" to newBase,
+                        "bidIncrement" to newBase,
                         "bidders" to updatedBidders,
                         "players" to updatedPlayers,
                         "lastEventText" to "Total purse set to ₹$newPurse (base ₹$newBase)",
@@ -394,6 +398,109 @@ class AuctionRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun updateBidIncrement(roomCode: String, newIncrement: Long): Result<Unit> {
+        val path = "auctions/$roomCode"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("auctions").document(roomCode)
+            db.runTransaction { tx ->
+                val room = tx.get(ref).toObject(AuctionRoom::class.java)
+                    ?: throw IllegalStateException("Room not found")
+                check(room.auctioneerId == uid) { "Only the host can change the bid increment." }
+                check(room.parsedStatus != AuctionStatus.COMPLETED) { "This auction has already ended." }
+                require(newIncrement in 1L..room.startingPurse) {
+                    "Bid increment must be between ₹1 and ₹${room.startingPurse}."
+                }
+                val updates = mutableMapOf<String, Any>(
+                    "bidIncrement" to newIncrement,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                var clearedNote = ""
+                if (room.awaitingBidderId.isNotBlank() && room.activePlayerId.isNotBlank() && room.highestBidderId.isNotBlank()) {
+                    val awaited = room.bidders[room.awaitingBidderId]
+                    val nextRequired = room.currentBid + newIncrement
+                    val canStillBid = awaited != null &&
+                        awaited.playersOwned < room.minPlayersPerTeam &&
+                        nextRequired <= AuctionMath.calculateMaxAllowedBid(
+                            amountLeft = awaited.amountLeft,
+                            playersOwned = awaited.playersOwned.toInt(),
+                            fixedPlayersPerTeam = room.fixedPlayersPerTeam,
+                            basePrice = room.effectiveBasePrice,
+                        )
+                    if (!canStillBid) {
+                        updates["awaitingBidderId"] = ""
+                        updates["awaitingBidderName"] = ""
+                        clearedNote = " — floor open"
+                    }
+                }
+                updates["lastEventText"] = "Bid increment changed to +₹$newIncrement$clearedNote".take(160)
+                tx.update(ref, updates)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun passCounterBidTurn(roomCode: String, byAuctioneer: Boolean = false): Result<Unit> {
+        val path = "auctions/$roomCode"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("auctions").document(roomCode)
+            db.runTransaction { tx ->
+                val room = tx.get(ref).toObject(AuctionRoom::class.java)
+                    ?: throw IllegalStateException("Room not found")
+                check(room.parsedStatus == AuctionStatus.LIVE && room.activePlayerId.isNotBlank()) {
+                    "No active player on the block."
+                }
+                check(room.awaitingBidderId.isNotBlank()) {
+                    "The floor is already open to all bidders."
+                }
+                if (byAuctioneer) {
+                    check(room.auctioneerId == uid) { "Only the host can open the floor on behalf of a bidder." }
+                } else {
+                    check(room.awaitingBidderId == uid) { "It is not your turn to pass." }
+                }
+                val passedName = room.awaitingBidderName.ifBlank { "Bidder" }
+                tx.update(
+                    ref,
+                    mapOf(
+                        "awaitingBidderId" to "",
+                        "awaitingBidderName" to "",
+                        "lastEventText" to "$passedName passed on ${room.activePlayerName} — floor open!".take(160),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun resolveAwaitingBidder(
+        room: AuctionRoom,
+        prevBidderId: String?,
+        nextBidAfterCurrent: Long,
+    ): Pair<String, String> {
+        if (room.bidders.size <= 2 || prevBidderId.isNullOrBlank()) return "" to ""
+        val prev = room.bidders[prevBidderId] ?: return "" to ""
+        if (prev.playersOwned >= room.minPlayersPerTeam) return "" to ""
+        val maxAllowed = AuctionMath.calculateMaxAllowedBid(
+            amountLeft = prev.amountLeft,
+            playersOwned = prev.playersOwned.toInt(),
+            fixedPlayersPerTeam = room.fixedPlayersPerTeam,
+            basePrice = room.effectiveBasePrice,
+        )
+        return if (nextBidAfterCurrent <= maxAllowed) prev.bidderId to prev.name else "" to ""
     }
 
     suspend fun addPlayers(roomCode: String, rawEntries: List<Pair<String, String>>): Result<Int> {
@@ -595,6 +702,8 @@ class AuctionRepository(
                         "highestBidderId" to "",
                         "highestBidderName" to "",
                         "highestBidderUserId" to "",
+                        "awaitingBidderId" to "",
+                        "awaitingBidderName" to "",
                         "bidCount" to 0L,
                         "players" to updatedPlayers,
                         "recentBids" to emptyList<Map<String, Any>>(),
@@ -642,6 +751,11 @@ class AuctionRepository(
                     check(bidderId == uid) { "You can only bid from your own paddle." }
                 }
 
+                if (room.awaitingBidderId.isNotBlank() && room.awaitingBidderId != bidderId) {
+                    throw IllegalStateException("Waiting for ${room.awaitingBidderName} to counter-bid or pass first.")
+                }
+
+                val step = room.effectiveBidIncrement
                 val validationError = AuctionMath.validateBid(
                     bidAmount = bidAmount,
                     bidder = bidder,
@@ -649,10 +763,17 @@ class AuctionRepository(
                     currentBid = room.currentBid,
                     highestBidderId = room.highestBidderId,
                     basePrice = room.effectiveBasePrice,
+                    bidIncrement = step,
                 )
                 if (validationError != null) {
                     throw IllegalArgumentException(validationError)
                 }
+
+                val (awaitId, awaitName) = resolveAwaitingBidder(
+                    room = room,
+                    prevBidderId = room.highestBidderId.takeIf { it.isNotBlank() },
+                    nextBidAfterCurrent = bidAmount + step,
+                )
 
                 val newBidLog = BidLogEntry(
                     bidderId = bidder.bidderId,
@@ -665,6 +786,12 @@ class AuctionRepository(
                     .take(AuctionConstants.MAX_RECENT_BIDS)
                     .map { it.toMap() }
 
+                val eventText = if (awaitId.isNotBlank()) {
+                    "${bidder.name} bid ₹$bidAmount — asking $awaitName"
+                } else {
+                    "${bidder.name} bid ₹$bidAmount for ${room.activePlayerName}"
+                }
+
                 tx.update(
                     ref,
                     mapOf(
@@ -672,9 +799,11 @@ class AuctionRepository(
                         "highestBidderId" to bidder.bidderId,
                         "highestBidderName" to bidder.name,
                         "highestBidderUserId" to if (bidder.manualEntry) "" else bidder.ownerUserId,
+                        "awaitingBidderId" to awaitId,
+                        "awaitingBidderName" to awaitName,
                         "bidCount" to (room.bidCount + 1L),
                         "recentBids" to updatedHistory,
-                        "lastEventText" to "${bidder.name} bid ₹$bidAmount for ${room.activePlayerName}".take(160),
+                        "lastEventText" to eventText.take(160),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )
@@ -753,6 +882,8 @@ class AuctionRepository(
                         "highestBidderId" to "",
                         "highestBidderName" to "",
                         "highestBidderUserId" to "",
+                        "awaitingBidderId" to "",
+                        "awaitingBidderName" to "",
                         "bidCount" to 0L,
                         "recentBids" to emptyList<Map<String, Any>>(),
                         "lastEventText" to msg.take(160),
@@ -797,6 +928,8 @@ class AuctionRepository(
                         "highestBidderId" to "",
                         "highestBidderName" to "",
                         "highestBidderUserId" to "",
+                        "awaitingBidderId" to "",
+                        "awaitingBidderName" to "",
                         "bidCount" to 0L,
                         "recentBids" to emptyList<Map<String, Any>>(),
                         "lastEventText" to "${player.name} went UNSOLD",
@@ -828,6 +961,15 @@ class AuctionRepository(
                 val remaining = room.recentBids.drop(1)
                 val prev = remaining.firstOrNull()
                 val prevBidder = prev?.let { room.bidders[it.bidderId] }
+                val (awaitId, awaitName) = if (prev != null && remaining.size >= 2) {
+                    resolveAwaitingBidder(
+                        room = room,
+                        prevBidderId = remaining[1].bidderId,
+                        nextBidAfterCurrent = prev.amount + room.effectiveBidIncrement,
+                    )
+                } else {
+                    "" to ""
+                }
 
                 tx.update(
                     ref,
@@ -838,6 +980,8 @@ class AuctionRepository(
                         "highestBidderUserId" to (
                             if (prevBidder != null && !prevBidder.manualEntry) prevBidder.ownerUserId else ""
                             ),
+                        "awaitingBidderId" to awaitId,
+                        "awaitingBidderName" to awaitName,
                         "bidCount" to (room.bidCount - 1L).coerceAtLeast(0L),
                         "recentBids" to remaining.map { it.toMap() },
                         "lastEventText" to if (prev != null) {

@@ -336,6 +336,8 @@ fun AuctionRoomScreen(
                                 isBusy = isBusy,
                                 onUpdateFixedPlayers = viewModel::updateFixedPlayers,
                                 onUpdateStartingPurse = viewModel::updateStartingPurse,
+                                onUpdateBidIncrement = viewModel::updateBidIncrement,
+                                onPassCounterBid = { viewModel.passCounterBid(byAuctioneer = isHost) },
                                 onOpenAddPlayers = { showAddPlayersDialog = true },
                                 onOpenAddBidder = { showAddBidderDialog = true },
                                 onShareCode = { shareRoomCode(room) },

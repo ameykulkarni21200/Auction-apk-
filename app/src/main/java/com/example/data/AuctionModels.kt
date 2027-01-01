@@ -113,6 +113,14 @@ object AuctionMath {
         return listOf(unit)
     }
 
+    fun incrementPresets(basePrice: Long, startingPurse: Long): List<Long> {
+        val unit = basePrice.coerceAtLeast(1L)
+        return listOf(1L, 2L, 5L, 10L)
+            .map { it * unit }
+            .filter { it in 1L..startingPurse }
+            .distinct()
+    }
+
     fun calculateMaxAllowedBid(
         amountLeft: Long,
         playersOwned: Int,
@@ -131,9 +139,11 @@ object AuctionMath {
         currentBid: Long,
         hasHighestBidder: Boolean,
         basePrice: Long = AuctionConstants.BASE_PRICE,
+        bidIncrement: Long = basePrice,
     ): Long {
-        val unit = basePrice.coerceAtLeast(1L)
-        return if (!hasHighestBidder || currentBid <= 0L) unit else currentBid + unit
+        val opening = basePrice.coerceAtLeast(1L)
+        val step = if (bidIncrement > 0L) bidIncrement else opening
+        return if (!hasHighestBidder || currentBid <= 0L) opening else currentBid + step
     }
 
     fun getBreakdown(
@@ -142,6 +152,7 @@ object AuctionMath {
         currentBid: Long,
         hasHighestBidder: Boolean,
         basePrice: Long = AuctionConstants.BASE_PRICE,
+        bidIncrement: Long = basePrice,
     ): BidLimitBreakdown {
         val unit = basePrice.coerceAtLeast(1L)
         val ownedInt = bidder.playersOwned.toInt()
@@ -149,7 +160,7 @@ object AuctionMath {
         val stillNeededAfterWin = if (isFull) 0 else (fixedPlayersPerTeam - (ownedInt + 1)).coerceAtLeast(0)
         val reserved = stillNeededAfterWin * unit
         val maxAllowed = if (isFull) 0L else (bidder.amountLeft - reserved).coerceAtLeast(0L)
-        val minNext = calculateMinNextBid(currentBid, hasHighestBidder, unit)
+        val minNext = calculateMinNextBid(currentBid, hasHighestBidder, unit, bidIncrement)
         return BidLimitBreakdown(
             amountLeft = bidder.amountLeft,
             playersOwned = ownedInt,
@@ -169,15 +180,17 @@ object AuctionMath {
         currentBid: Long,
         highestBidderId: String,
         basePrice: Long = AuctionConstants.BASE_PRICE,
+        bidIncrement: Long = basePrice,
     ): String? {
         val unit = basePrice.coerceAtLeast(1L)
+        val step = if (bidIncrement > 0L) bidIncrement else unit
         if (bidder.playersOwned >= fixedPlayersPerTeam) {
             return "${bidder.name}'s squad is already full (${bidder.playersOwned}/$fixedPlayersPerTeam players)"
         }
         if (highestBidderId == bidder.bidderId) {
             return "You are already the highest bidder"
         }
-        val minNext = calculateMinNextBid(currentBid, highestBidderId.isNotBlank(), unit)
+        val minNext = calculateMinNextBid(currentBid, highestBidderId.isNotBlank(), unit, step)
         val maxAllowed = calculateMaxAllowedBid(
             amountLeft = bidder.amountLeft,
             playersOwned = bidder.playersOwned.toInt(),
@@ -196,7 +209,7 @@ object AuctionMath {
             return if (highestBidderId.isBlank() || currentBid <= 0L) {
                 "Opening bid must be exactly ₹$minNext"
             } else {
-                "Bid must be exactly ₹$minNext (+₹$unit increment)"
+                "Bid must be exactly ₹$minNext (+₹$step increment)"
             }
         }
         return null
@@ -308,6 +321,7 @@ data class AuctionRoom(
     val auctioneerName: String = "",
     val startingPurse: Long = AuctionConstants.DEFAULT_STARTING_PURSE,
     val basePrice: Long = AuctionConstants.BASE_PRICE,
+    val bidIncrement: Long = 0L,
     val minPlayersPerTeam: Long = AuctionConstants.DEFAULT_FIXED_PLAYERS.toLong(),
     val status: String = AuctionStatus.SETUP.name,
     val activePlayerId: String = "",
@@ -317,6 +331,8 @@ data class AuctionRoom(
     val highestBidderId: String = "",
     val highestBidderName: String = "",
     val highestBidderUserId: String = "",
+    val awaitingBidderId: String = "",
+    val awaitingBidderName: String = "",
     val bidCount: Long = 0L,
     val memberUids: List<String> = emptyList(),
     val bidders: Map<String, BidderEntry> = emptyMap(),
@@ -333,6 +349,12 @@ data class AuctionRoom(
 
     val effectiveBasePrice: Long
         get() = if (basePrice > 0L) basePrice else AuctionConstants.basePriceForPurse(startingPurse)
+
+    val effectiveBidIncrement: Long
+        get() = if (bidIncrement > 0L) bidIncrement else effectiveBasePrice
+
+    val hasAwaitingBidder: Boolean
+        get() = awaitingBidderId.isNotBlank()
 
     val sortedPlayers: List<PlayerEntry>
         get() = players.values.sortedBy { it.orderIndex }

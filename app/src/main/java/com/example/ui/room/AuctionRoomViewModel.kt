@@ -81,6 +81,16 @@ class AuctionRoomViewModel(
         repository.updateStartingPurse(roomCode, newPurse)
     }
 
+    fun updateBidIncrement(newIncrement: Long) = runAction(
+        "Bid increment updated to +₹$newIncrement"
+    ) {
+        repository.updateBidIncrement(roomCode, newIncrement)
+    }
+
+    fun passCounterBid(byAuctioneer: Boolean) = runAction {
+        repository.passCounterBidTurn(roomCode, byAuctioneer = byAuctioneer)
+    }
+
     fun addPlayersBatch(rawNames: String, defaultRole: String) {
         if (_isBusy.value) return
         val entries = rawNames

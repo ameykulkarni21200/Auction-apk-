@@ -44,6 +44,25 @@ service cloud.firestore {
         : amountLeft - (fixedPlayersPerTeam > (playersOwned + 1) ? (fixedPlayersPerTeam - (playersOwned + 1)) * basePrice : 0);
     }
 
+    function effectiveBidStep(doc) {
+      return ('bidIncrement' in doc && doc.bidIncrement > 0) ? doc.bidIncrement : doc.basePrice;
+    }
+
+    function expectedAwaitingAfterBid(prev, nextBidAmount, step) {
+      return (prev.bidders.size() > 2 &&
+              prev.highestBidderId != '' &&
+              prev.highestBidderId in prev.bidders &&
+              prev.bidders[prev.highestBidderId].playersOwned < prev.minPlayersPerTeam &&
+              (nextBidAmount + step) <= maxAllowedBidForBidder(
+                prev.bidders[prev.highestBidderId].amountLeft,
+                prev.bidders[prev.highestBidderId].playersOwned,
+                prev.minPlayersPerTeam,
+                prev.basePrice
+              ))
+        ? prev.highestBidderId
+        : '';
+    }
+
     function isValidAuctionCore(d) {
       return isValidRoomCode(d.roomCode) &&
              d.title is string && d.title.size() >= 1 && d.title.size() <= 80 &&
@@ -51,6 +70,7 @@ service cloud.firestore {
              d.auctioneerName is string && d.auctioneerName.size() >= 1 && d.auctioneerName.size() <= 60 &&
              d.startingPurse is int && d.startingPurse >= 50 && d.startingPurse <= 5000000 && d.startingPurse % 50 == 0 &&
              d.basePrice is int && d.basePrice == d.startingPurse / 50 &&
+             (!('bidIncrement' in d) || (d.bidIncrement is int && d.bidIncrement >= 1 && d.bidIncrement <= d.startingPurse)) &&
              d.minPlayersPerTeam is int && d.minPlayersPerTeam >= 1 && d.minPlayersPerTeam <= 25 &&
              d.status in ['SETUP', 'LIVE', 'COMPLETED'] &&
              d.activePlayerId is string && d.activePlayerId.size() <= 128 &&
@@ -60,6 +80,8 @@ service cloud.firestore {
              d.highestBidderId is string && d.highestBidderId.size() <= 128 &&
              d.highestBidderName is string && d.highestBidderName.size() <= 60 &&
              d.highestBidderUserId is string && d.highestBidderUserId.size() <= 128 &&
+             (!('awaitingBidderId' in d) || (d.awaitingBidderId is string && d.awaitingBidderId.size() <= 128)) &&
+             (!('awaitingBidderName' in d) || (d.awaitingBidderName is string && d.awaitingBidderName.size() <= 60)) &&
              d.bidCount is int && d.bidCount >= 0 && d.bidCount <= 100000 &&
              d.memberUids is list && d.memberUids.size() <= 40 &&
              d.bidders is map && d.bidders.size() <= 40 &&
@@ -87,9 +109,10 @@ service cloud.firestore {
       return prev.auctioneerId == request.auth.uid &&
              (prev.status == 'SETUP' || (d.minPlayersPerTeam == prev.minPlayersPerTeam && d.startingPurse == prev.startingPurse && d.basePrice == prev.basePrice)) &&
              changed.hasOnly([
-               'title', 'minPlayersPerTeam', 'startingPurse', 'basePrice', 'status',
+               'title', 'minPlayersPerTeam', 'startingPurse', 'basePrice', 'bidIncrement', 'status',
                'activePlayerId', 'activePlayerName', 'activePlayerRole',
                'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+               'awaitingBidderId', 'awaitingBidderName',
                'bidCount', 'bidders', 'players', 'recentBids',
                'lastEventText', 'updatedAt'
              ]);
@@ -112,9 +135,22 @@ service cloud.firestore {
              isValidNewFriendBidder(d.bidders[request.auth.uid], prev.startingPurse);
     }
 
+    function checkFriendBidStep(d, prev, step, awaitId) {
+      return d.currentBid == (prev.highestBidderId == '' ? prev.basePrice : prev.currentBid + step) &&
+             d.currentBid <= maxAllowedBidForBidder(
+               prev.bidders[request.auth.uid].amountLeft,
+               prev.bidders[request.auth.uid].playersOwned,
+               prev.minPlayersPerTeam,
+               prev.basePrice
+             ) &&
+             awaitId == expectedAwaitingAfterBid(prev, d.currentBid, step) &&
+             d.get('awaitingBidderName', '') == (awaitId == '' ? '' : prev.highestBidderName);
+    }
+
     function canFriendBid(d, prev, changed) {
       return changed.hasOnly([
                'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+               'awaitingBidderId', 'awaitingBidderName',
                'bidCount', 'recentBids', 'lastEventText', 'updatedAt'
              ]) &&
              d.startingPurse == prev.startingPurse &&
@@ -122,20 +158,30 @@ service cloud.firestore {
              prev.status == 'LIVE' &&
              prev.activePlayerId != '' &&
              prev.highestBidderId != request.auth.uid &&
+             (!('awaitingBidderId' in prev) || prev.awaitingBidderId == '' || prev.awaitingBidderId == request.auth.uid) &&
              request.auth.uid in prev.memberUids &&
              request.auth.uid in prev.bidders &&
              prev.bidders[request.auth.uid].playersOwned < prev.minPlayersPerTeam &&
              d.highestBidderId == request.auth.uid &&
              d.highestBidderUserId == request.auth.uid &&
              d.highestBidderName == prev.bidders[request.auth.uid].name &&
-             d.currentBid == (prev.highestBidderId == '' ? prev.basePrice : prev.currentBid + prev.basePrice) &&
-             d.currentBid <= maxAllowedBidForBidder(
-               prev.bidders[request.auth.uid].amountLeft,
-               prev.bidders[request.auth.uid].playersOwned,
-               prev.minPlayersPerTeam,
-               prev.basePrice
-             ) &&
-             d.bidCount == prev.bidCount + 1;
+             d.bidCount == prev.bidCount + 1 &&
+             checkFriendBidStep(d, prev, effectiveBidStep(prev), ('awaitingBidderId' in d ? d.awaitingBidderId : ''));
+    }
+
+    function canFriendPass(d, prev, changed) {
+      return changed.hasOnly(['awaitingBidderId', 'awaitingBidderName', 'lastEventText', 'updatedAt']) &&
+             prev.status == 'LIVE' &&
+             prev.activePlayerId != '' &&
+             ('awaitingBidderId' in prev && prev.awaitingBidderId == request.auth.uid) &&
+             d.awaitingBidderId == '' &&
+             d.awaitingBidderName == '';
+    }
+
+    function isAuctionImmutableFieldsPreserved(d, prev) {
+      return d.roomCode == prev.roomCode &&
+             d.auctioneerId == prev.auctioneerId &&
+             d.createdAt == prev.createdAt;
     }
 
     // --- User Profile & Scoped Memberships ---
@@ -213,9 +259,10 @@ service cloud.firestore {
                        ]) &&
                        request.resource.data.keys().hasOnly([
                          'roomCode', 'title', 'auctioneerId', 'auctioneerName',
-                         'startingPurse', 'basePrice', 'minPlayersPerTeam', 'status',
+                         'startingPurse', 'basePrice', 'bidIncrement', 'minPlayersPerTeam', 'status',
                          'activePlayerId', 'activePlayerName', 'activePlayerRole',
                          'currentBid', 'highestBidderId', 'highestBidderName', 'highestBidderUserId',
+                         'awaitingBidderId', 'awaitingBidderName',
                          'bidCount', 'memberUids', 'bidders', 'players', 'recentBids',
                          'lastEventText', 'createdAt', 'updatedAt'
                        ]) &&
@@ -223,15 +270,38 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidRoomCode(auctionId) &&
-                       isValidAuctionCore(request.resource.data) &&
-                       request.resource.data.roomCode == resource.data.roomCode &&
-                       request.resource.data.auctioneerId == resource.data.auctioneerId &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       (
-                         canAuctioneerUpdate(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||
-                         canFriendJoin(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||
-                         canFriendBid(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys())
-                       );
+                       resource.data.auctioneerId == request.auth.uid &&
+                       isAuctionImmutableFieldsPreserved(request.resource.data, resource.data) &&
+                       canAuctioneerUpdate(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) &&
+                       isValidAuctionCore(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(auctionId) &&
+                       resource.data.status != 'COMPLETED' &&
+                       !(request.auth.uid in resource.data.memberUids) &&
+                       isAuctionImmutableFieldsPreserved(request.resource.data, resource.data) &&
+                       canFriendJoin(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) &&
+                       isValidAuctionCore(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(auctionId) &&
+                       resource.data.status == 'LIVE' &&
+                       resource.data.activePlayerId != '' &&
+                       resource.data.highestBidderId != request.auth.uid &&
+                       request.auth.uid in resource.data.memberUids &&
+                       isAuctionImmutableFieldsPreserved(request.resource.data, resource.data) &&
+                       canFriendBid(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) &&
+                       isValidAuctionCore(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(auctionId) &&
+                       resource.data.status == 'LIVE' &&
+                       resource.data.activePlayerId != '' &&
+                       'awaitingBidderId' in resource.data &&
+                       resource.data.awaitingBidderId == request.auth.uid &&
+                       isAuctionImmutableFieldsPreserved(request.resource.data, resource.data) &&
+                       canFriendPass(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) &&
+                       isValidAuctionCore(request.resource.data);
 
       allow delete: if isSignedIn() && isValidRoomCode(auctionId) && resource.data.auctioneerId == request.auth.uid;
     }

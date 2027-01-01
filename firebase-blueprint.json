@@ -94,6 +94,10 @@
           "type": "integer",
           "description": "Base price and unit scale equal to startingPurse / 50 (default 1 Rs)."
         },
+        "bidIncrement": {
+          "type": "integer",
+          "description": "Host-configurable bid step increment (default equals basePrice; editable during SETUP and LIVE)."
+        },
         "minPlayersPerTeam": {
           "type": "integer",
           "description": "Fixed squad size per team decided by the auctioneer before starting (bidders cannot exceed this count)."
@@ -130,6 +134,14 @@
         "highestBidderUserId": {
           "type": "string",
           "description": "Firebase Auth UID of the leading bidder (or empty string for manual bidder)."
+        },
+        "awaitingBidderId": {
+          "type": "string",
+          "description": "Bidder entry key asked to counter-bid or pass before the floor opens to others (when >2 bidders and an eligible previous bidder was outbid), or empty string."
+        },
+        "awaitingBidderName": {
+          "type": "string",
+          "description": "Display name of the bidder currently asked to counter-bid or pass, or empty string."
         },
         "bidCount": {
           "type": "integer",
